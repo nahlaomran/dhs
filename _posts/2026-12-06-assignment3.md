@@ -59,7 +59,8 @@ Done By: Nahla and Nora
   alt="Spreadsheet"
   style="width:100%; height:auto%; display:0;">
 </div>
-Caption: The spreadsheet with the columns for profession, residential address, club memberships, latitude and longitude. 
+
+The spreadsheet: with the columns for profession, residential address, club memberships, latitude and longitude. 
 
 
 
