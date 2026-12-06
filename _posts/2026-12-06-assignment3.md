@@ -180,7 +180,7 @@ Interactive Map
 
 
 
-[Link to Spreadsheet](Egyptanonymous.xlsx) 
+[Link to Spreadsheet](../assets/Egyptanonymous.xlsx)
 
 
 
