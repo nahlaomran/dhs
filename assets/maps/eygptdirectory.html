@@ -1,0 +1,548 @@
+
+    <!DOCTYPE html>
+    <html>
+      <head>
+        <meta charset="UTF-8"/>
+        <title>kepler.gl embedded map</title>
+
+        <!--Uber Font-->
+        <link rel="stylesheet" href="https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/uber-fonts/4.0.0/superfine.css">
+
+        <!--Kepler css-->
+        <link href="https://unpkg.com/kepler.gl@3.3.0-alpha.35/umd/keplergl.min.css" rel="stylesheet">
+
+        <!--MapBox css-->
+        <link href="https://api.tiles.mapbox.com/mapbox-gl-js/v1.1.1/mapbox-gl.css" rel="stylesheet">
+        <link href="https://unpkg.com/maplibre-gl@^3/dist/maplibre-gl.css" rel="stylesheet">
+
+        <!-— facebook open graph tags -->
+        <meta property="og:url" content="http://kepler.gl/" />
+        <meta property="og:title" content="Large-scale WebGL-powered Geospatial Data Visualization Tool" />
+        <meta property="og:description" content="Kepler.gl is a powerful web-based geospatial data analysis tool. Built on a high performance rendering engine and designed for large-scale data sets." />
+        <meta property="og:site_name" content="kepler.gl" />
+        <meta property="og:image" content="https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/kepler.gl-meta-tag.png" />
+        <meta property="og:image:type" content="image/png" />
+        <meta property="og:image:width" content="800" />
+        <meta property="og:image:height" content="800" />
+
+        <!-— twitter card tags -->
+        <meta name="twitter:card" content="summary_large_image">
+        <meta name="twitter:site" content="@openjsf">
+        <meta name="twitter:creator" content="@openjsf">
+        <meta name="twitter:title" content="Large-scale WebGL-powered Geospatial Data Visualization Tool">
+        <meta name="twitter:description" content="Kepler.gl is a powerful web-based geospatial data analysis tool. Built on a high performance rendering engine and designed for large-scale data sets.">
+        <meta name="twitter:image" content="https://d1a3f4spazzrp4.cloudfront.net/kepler.gl/kepler.gl-meta-tag.png" />
+
+        <!--
+          Load React/Redux and the other UMD peer dependencies as ES modules.
+          React >= 19 no longer ships UMD builds, so we pull everything from an
+          ESM CDN (esm.sh) and re-expose them on window as the globals that the
+          kepler.gl UMD bundle (and the inline scripts below) expect.
+
+          IMPORTANT: this file must keep working as a standalone file, i.e. opened
+          directly from disk via the file:// protocol. Native ES module scripts
+          are always fetched with CORS semantics and a file:// document has an
+          opaque (null) origin, so the browser refuses to load native modules or
+          import maps locally. To keep the standalone-file behaviour we run
+          es-module-shims in "shim mode" (importmap-shim / module-shim tags): it
+          is a classic script (loads fine from file://) that resolves the import
+          map and executes the modules as blob: URLs, sidestepping that
+          restriction. The import map pins a single React instance and uses
+          external= so react-redux / styled-components reuse it (otherwise React
+          hooks break).
+        -->
+        <script>
+          // Trigger es-module-shims "shim mode" so it always parses the
+          // importmap-shim / module-shim tags below instead of deferring to the
+          // native loader (which fails under file://).
+          window.esmsInitOptions = {shimMode: true};
+        </script>
+        <script>
+          // Replace the loading overlay with an error message.
+          // Safe to call at any time — once React has mounted and removed
+          // #kepler-load-screen this becomes a no-op.
+          window._keplerShowLoadError = function(msg) {
+            var loadScreen = document.getElementById('kepler-load-screen');
+            if (!loadScreen) return;
+            var spinner = loadScreen.querySelector('.kepler-spinner');
+            var label = loadScreen.querySelector('.kepler-load-label');
+            if (spinner) spinner.style.display = 'none';
+            if (label) label.style.display = 'none';
+            var errEl = document.createElement('div');
+            errEl.className = 'kepler-load-error';
+            errEl.textContent = msg || 'Failed to load the map. Check your internet connection and reload the page.';
+            loadScreen.appendChild(errEl);
+          };
+          // Catch unhandled promise rejections (e.g. ES module imports failing
+          // inside the module-shim script before loadScript is ever called).
+          window.addEventListener('unhandledrejection', function(event) {
+            console.error('kepler.gl: unhandled rejection during map load', event.reason);
+            window._keplerShowLoadError('Failed to load the map. Check your internet connection and reload the page.');
+          });
+        </script>
+        <script src="https://unpkg.com/es-module-shims@2.8.1/dist/es-module-shims.js" crossorigin="anonymous"></script>
+        
+        <script type="importmap-shim">
+          {
+            "imports": {
+              "react": "https://esm.sh/react@19.1.0",
+              "react/jsx-runtime": "https://esm.sh/react@19.1.0/jsx-runtime",
+              "react-dom": "https://esm.sh/react-dom@19.1.0?external=react",
+              "react-dom/client": "https://esm.sh/react-dom@19.1.0/client?external=react",
+              "redux": "https://esm.sh/redux@5.0.1",
+              "react-redux": "https://esm.sh/react-redux@9.3.0?external=react,react-dom,redux",
+              "styled-components": "https://esm.sh/styled-components@6.1.19?external=react,react-dom"
+            }
+          }
+        </script>
+
+        <!--
+          Expose the ES modules as globals for the UMD kepler.gl bundle, then load
+          the kepler.gl UMD script and the app bootstrap script only after those
+          globals are available. The kepler.gl UMD bundle is a classic script
+          (which loads fine from file://), so it is injected dynamically here once
+          the globals are in place to guarantee the correct ordering.
+        -->
+        <script type="module-shim">
+          import * as React from 'react';
+          import * as ReactDOM from 'react-dom';
+          import * as ReactDOMClient from 'react-dom/client';
+          import * as Redux from 'redux';
+          import * as ReactRedux from 'react-redux';
+          import * as StyledComponents from 'styled-components';
+
+          // esm.sh namespaces expose the module's default export under .default.
+          // Normalize so the globals match the shape the React 18 UMD builds had:
+          // - React / Redux / ReactRedux keep their full namespace (named exports).
+          // - ReactDOM merges the classic + client entry so both createPortal and
+          //   createRoot are available (createRoot moved to react-dom/client in v19).
+          // - styled-components' global must be the callable default (styled) with
+          //   its named exports (ThemeProvider, withTheme, css, keyframes, ...)
+          //   attached, since the kepler.gl bundle relies on both.
+          window.React = React.default || React;
+          window.ReactDOM = Object.assign({}, ReactDOM.default || ReactDOM, ReactDOMClient);
+          window.Redux = Redux.default || Redux;
+          window.ReactRedux = ReactRedux.default || ReactRedux;
+          window.styled = Object.assign(StyledComponents.default, StyledComponents);
+
+          function loadScript(src) {
+            return new Promise(function(resolve, reject) {
+              var script = document.createElement('script');
+              script.src = src;
+              script.crossOrigin = 'anonymous';
+              script.onload = resolve;
+              script.onerror = reject;
+              document.head.appendChild(script);
+            });
+          }
+
+          // Load the kepler.gl UMD bundle after the globals are in place, then run
+          // the app bootstrap scripts (marked as type="text/kepler-bootstrap").
+          loadScript("https://unpkg.com/kepler.gl@3.3.0-alpha.35/umd/keplergl.min.js")
+            .then(function() {
+              var bootstraps = document.querySelectorAll('script[type="text/kepler-bootstrap"]');
+              bootstraps.forEach(function(node) {
+                var script = document.createElement('script');
+                script.text = node.textContent;
+                document.body.appendChild(script);
+              });
+            })
+            .catch(function(error) {
+              console.error('kepler.gl: failed to load UMD bundle', error);
+              window._keplerShowLoadError('Failed to load the map bundle. Check your internet connection and reload the page.');
+            });
+        </script>
+        <style type="text/css">
+          body {margin: 0; padding: 0; overflow: hidden;}
+          #app {position: fixed; inset: 0;}
+          #kepler-load-screen {
+            position: fixed;
+            top: 0; left: 0;
+            width: 100%; height: 100%;
+            background: #29323c;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 20px;
+            z-index: 9999;
+            font-family: ff-clan-web-pro, 'Helvetica Neue', Helvetica, sans-serif;
+            color: #a0a7b4;
+          }
+          #kepler-load-screen .kepler-spinner {
+            width: 48px; height: 48px;
+            border: 4px solid rgba(255,255,255,0.08);
+            border-top-color: #1fbad6;
+            border-radius: 50%;
+            animation: kepler-spin 0.8s linear infinite;
+          }
+          #kepler-load-screen .kepler-load-label {
+            font-size: 13px;
+            letter-spacing: 0.5px;
+          }
+          #kepler-load-screen .kepler-load-error {
+            font-size: 13px;
+            color: #f05e45;
+            max-width: 360px;
+            text-align: center;
+            line-height: 1.5;
+          }
+          @keyframes kepler-spin { to { transform: rotate(360deg); } }
+        </style>
+
+        <!--MapBox token-->
+        <!--
+          SECURITY NOTE: Your Mapbox access token is embedded below in plain text.
+          Anyone with access to this HTML file can see and use this token.
+          Consider using a scoped token with URL restrictions to limit misuse.
+          See: https://docs.mapbox.com/accounts/guides/tokens/#url-restrictions
+        -->
+        <script>
+          /**
+           * Provide your MapBox Token
+           **/
+          window.MAPBOX_TOKEN = "pk.eyJ1IjoidWNmLW1hcGJveCIsImEiOiJjbDBiYzlveHgwdnF0M2NtZzUzZWZuNWZ4In0.l9J8ptz3MKwaU9I4PtCcig";
+          window.WARNING_MESSAGE = 'No Mapbox token provided. Mapbox basemaps will not be available. To enable them, edit this file and set MAPBOX_TOKEN to your Mapbox access key.';
+        </script>
+      </head>
+      <body>
+        <!-- We will put our React component inside this div. -->
+        <div id="app">
+          <div id="kepler-load-screen">
+            <div class="kepler-spinner"></div>
+            <div class="kepler-load-label">Loading map…</div>
+          </div>
+        </div>
+
+        <!--
+          Load our React component. This script is not executed inline: it is run
+          by the module shim in <head> once the kepler.gl UMD bundle (and its
+          global peer dependencies) have finished loading.
+        -->
+        <script type="text/kepler-bootstrap">
+          /* Validate Mapbox Token */
+          if ((MAPBOX_TOKEN || '') === '' || MAPBOX_TOKEN === 'PROVIDE_MAPBOX_TOKEN') {
+            console.warn('[kepler.gl]', WARNING_MESSAGE);
+          }
+
+          const branding = {"appName":"kepler.gl","appWebsite":"http://kepler.gl/","appIcon":null,"appNameColor":"#1FBAD6"};
+
+          /** STORE **/
+          // Pre-seed styleType so the correct basemap fetch starts on the very
+          // first render, avoiding a flash of the default dark basemap.
+          // options.config has the versioned envelope shape: { version, config: { mapStyle, ... } }
+          const savedStyleType = "dark-matter";
+
+          const reducers = (function createReducers(redux, keplerGl, styleType) {
+            return redux.combineReducers({
+              // mount keplerGl reducer
+              keplerGl: keplerGl.keplerGlReducer.initialState({
+                uiState: {
+                  readOnly: true,
+                  currentModal: null,
+                  exportMap: Object.assign({}, keplerGl.INITIAL_UI_STATE.exportMap, branding)
+                },
+                ...(styleType ? {mapStyle: {styleType}} : {})
+              })
+            });
+          }(Redux, KeplerGl, savedStyleType));
+
+          const middleWares = (function createMiddlewares(keplerGl) {
+            return keplerGl.enhanceReduxMiddleware([
+              // Add other middlewares here
+            ]);
+          }(KeplerGl));
+
+          const enhancers = (function craeteEnhancers(redux, middles) {
+            return redux.applyMiddleware(...middles);
+          }(Redux, middleWares));
+
+          const store = (function createStore(redux, enhancers) {
+            return redux.createStore(
+              reducers,
+              {},
+              redux.compose(enhancers)
+            );
+          }(Redux, enhancers));
+          /** END STORE **/
+
+          /** COMPONENTS **/
+          var BrandLogo = (function createBrandLogo(react, branding) {
+            return function BrandLogo(props) {
+              var fixed = Boolean(props && props.fixed);
+              var icon = branding.appIcon
+                ? react.createElement("img", {
+                    src: branding.appIcon,
+                    alt: "",
+                    "aria-hidden": true,
+                    style: {width: "22px", height: "15px", objectFit: "contain"}
+                  })
+                : react.createElement(
+                    "svg",
+                    {width: "22px", height: "15px", viewBox: "0 0 22 15", "aria-hidden": true},
+                    react.createElement(
+                      "g",
+                      {transform: "translate(11, -3) rotate(45.000000)"},
+                      react.createElement("rect", {fill: "#535C6C", x: "0", y: "5", width: "10", height: "10"}),
+                      react.createElement("rect", {fill: "#1FBAD6", x: "5", y: "0", width: "10", height: "10"})
+                    )
+                  );
+
+              return react.createElement(
+                "div",
+                {
+                  className: fixed ? "logo-container" : "side-panel-logo",
+                  style: fixed
+                    ? {position: "fixed", zIndex: 10000, padding: "4px", display: "flex", alignItems: "center"}
+                    : {display: "flex", alignItems: "flex-start"}
+                },
+                react.createElement(
+                  "div",
+                  {style: {marginTop: fixed ? 0 : "3px"}},
+                  icon
+                ),
+                react.createElement(
+                  "div",
+                  {className: "logo__title", style: {marginLeft: "6px"}},
+                  react.createElement(
+                    "a",
+                    {
+                      className: "kepler_gl__logo logo__link",
+                      href: branding.appWebsite,
+                      target: "_blank",
+                      rel: "noopener noreferrer",
+                      style: {
+                        color: branding.appNameColor,
+                        fontFamily: "ff-clan-web-pro, 'Helvetica Neue', Helvetica, sans-serif",
+                        fontSize: "14px",
+                        fontWeight: 600,
+                        letterSpacing: "1.17px",
+                        textDecoration: "none"
+                      }
+                    },
+                    react.createElement("span", {style: {color: branding.appNameColor}}, branding.appName)
+                  ),
+                  !fixed && props && props.version
+                    ? react.createElement(
+                        "div",
+                        {
+                          className: "logo__version",
+                          style: {fontSize: "10px", color: "#a0a7b4", letterSpacing: "0.83px", lineHeight: "14px"}
+                        },
+                        props.version
+                      )
+                    : null
+                )
+              );
+            };
+          }(React, branding));
+
+          /** Custom map control factory to restore export editing and chart display. **/
+          var CustomMapControlFactory = (function createCustomMapControl(react, keplerGl) {
+            var EffectControlFactory = keplerGl.EffectControlFactory;
+            var EffectManagerFactory = keplerGl.EffectManagerFactory;
+            var AnnotationControlFactory = keplerGl.AnnotationControlFactory;
+            var AnnotationManagerFactory = keplerGl.AnnotationManagerFactory;
+            var ChartControlFactory = keplerGl.ChartControlFactory;
+            var ChartManagerFactory = keplerGl.ChartManagerFactory;
+            var MapControlFactory = keplerGl.MapControlFactory;
+
+            if (
+              !EffectControlFactory ||
+              !EffectManagerFactory ||
+              !AnnotationControlFactory ||
+              !AnnotationManagerFactory ||
+              !ChartControlFactory ||
+              !ChartManagerFactory ||
+              !MapControlFactory
+            ) {
+              console.warn('kepler.gl: Export control factories not available, skipping control injection');
+              return null;
+            }
+
+            function ExportMapControlFactory(
+              EffectControl,
+              EffectManager,
+              AnnotationControl,
+              AnnotationManager,
+              ChartControl,
+              ChartManager
+            ) {
+              var args = Array.prototype.slice.call(arguments, 6);
+              var MapControl = MapControlFactory.apply(null, args);
+              var defaultActionComponents = MapControl.defaultActionComponents || [];
+
+              var ExportMapControl = function ExportMapControl(props) {
+                var readOnly = Boolean(props.readOnly);
+                var mapControls = props.mapControls || {};
+                var charts = props.charts || [];
+                var actionComponents = defaultActionComponents.filter(function(ActionComponent) {
+                  return !readOnly || ActionComponent !== AnnotationControl;
+                });
+                if (!readOnly) {
+                  actionComponents = actionComponents.concat([ChartControl, EffectControl]);
+                }
+                var showEffects = !readOnly && Boolean(mapControls.effect && mapControls.effect.active);
+                var showAnnotations = !readOnly && Boolean(mapControls.annotation && mapControls.annotation.active);
+                var showChartPanel = !readOnly && Boolean(mapControls.chart && mapControls.chart.active);
+                var hasPinnedCharts = charts.some(function(chart) { return chart.pinned !== false; });
+                var showCharts = readOnly ? charts.length > 0 : showChartPanel || hasPinnedCharts;
+                var rightPanelVisible = showEffects || showAnnotations || showCharts;
+                return react.createElement(
+                  'div',
+                  {style: {
+                    position: 'absolute',
+                    display: 'flex',
+                    top: (props.top || 0) + 'px',
+                    right: 0,
+                    zIndex: 1,
+                    maxHeight: '100%',
+                    pointerEvents: 'none'
+                  }},
+                  react.createElement(
+                    'div',
+                    {style: {position: 'relative', pointerEvents: 'all'}},
+                    react.createElement(MapControl, Object.assign({}, props, {top: 0, actionComponents: actionComponents}))
+                  ),
+                  rightPanelVisible
+                    ? react.createElement('div', {
+                        style: {
+                          maxHeight: '100%',
+                          overflow: 'hidden',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          pointerEvents: 'all',
+                          marginTop: '10px'
+                        }
+                      },
+                      showAnnotations ? react.createElement(AnnotationManager, null) : null,
+                      showCharts ? react.createElement(ChartManager, {
+                        panelActive: showChartPanel,
+                        isExport: readOnly
+                      }) : null,
+                      showEffects ? react.createElement(EffectManager, null) : null
+                      )
+                    : null
+                );
+              };
+
+              return ExportMapControl;
+            }
+            ExportMapControlFactory.deps = [
+              EffectControlFactory,
+              EffectManagerFactory,
+              AnnotationControlFactory,
+              AnnotationManagerFactory,
+              ChartControlFactory,
+              ChartManagerFactory
+            ].concat(MapControlFactory.deps);
+
+            return [MapControlFactory, ExportMapControlFactory];
+          }(React, KeplerGl));
+
+          var CustomPanelHeaderFactory = (function createCustomPanelHeader(react, keplerGl, BrandLogo) {
+            var PanelHeaderFactory = keplerGl.PanelHeaderFactory;
+            if (!PanelHeaderFactory) {
+              console.warn('kepler.gl: Panel header factory not available, skipping branding injection');
+              return null;
+            }
+
+            function ExportPanelHeaderFactory() {
+              var PanelHeader = PanelHeaderFactory.apply(null, arguments);
+              return function ExportPanelHeader(props) {
+                return react.createElement(
+                  PanelHeader,
+                  Object.assign({}, props, {logoComponent: BrandLogo})
+                );
+              };
+            }
+            ExportPanelHeaderFactory.deps = PanelHeaderFactory.deps;
+            return [PanelHeaderFactory, ExportPanelHeaderFactory];
+          }(React, KeplerGl, BrandLogo));
+
+          var CustomFactories = [CustomMapControlFactory, CustomPanelHeaderFactory].filter(Boolean);
+          var KeplerGlComponent = CustomFactories.length
+            ? KeplerGl.injectComponents(CustomFactories)
+            : KeplerGl.KeplerGl;
+
+          var KeplerElement = (function makeKeplerElement(react, keplerGl, mapboxToken, branding, BrandLogo) {
+            return function App(dimensions) {
+              // Remove the loading overlay after the first render is painted.
+              // useEffect fires post-commit, so this is safe under React 19's
+              // concurrent renderer — the map is visible before the overlay goes away.
+              react.useEffect(function removeLoadScreen() {
+                var loadScreen = document.getElementById('kepler-load-screen');
+                if (loadScreen) loadScreen.remove();
+              }, []);
+              return react.createElement(
+                'div',
+                {style: {position: 'absolute', left: 0, width: '100%', height: '100%'}},
+                react.createElement(BrandLogo, {fixed: true}),
+                react.createElement(KeplerGlComponent, {
+                  mapboxApiAccessToken: mapboxToken,
+                  id: "map",
+                  width: dimensions.width,
+                  height: dimensions.height,
+                  appName: branding.appName,
+                  appWebsite: branding.appWebsite
+                })
+              )
+            }
+          }(React, KeplerGl, MAPBOX_TOKEN, branding, BrandLogo));
+
+          /** Render at the size of the laid-out viewport, including on first mount. **/
+          (function mountMap() {
+            const container = document.getElementById('app');
+            const root = ReactDOM.createRoot(container);
+            let width, height;
+            function renderMap() {
+              if (width === container.clientWidth && height === container.clientHeight) return;
+              width = container.clientWidth;
+              height = container.clientHeight;
+              root.render(React.createElement(
+                ReactRedux.Provider,
+                {store},
+                React.createElement(KeplerElement, {width, height})
+              ));
+            }
+            renderMap();
+            new ResizeObserver(renderMap).observe(container);
+          }());
+
+          /**
+           * Customize map.
+           * In the following section you can use the store object to dispatch Kepler.gl actions
+           * to add new data and customize behavior
+           */
+          (function customize(keplerGl, store) {
+            const datasets = [{"version":"v1","data":{"id":"wx2efg","label":"DHS Assignment 3 - Sheet1.csv","color":[143,47,191],"allData":[["Aziz, Aly Zaki","Rentier; former Director-General of the Postal Service","26, Sh. Mosséri, Maadi, Cairo","G.S.C., A.C.E., C.E.C.P., M.S.C., T.C.E., Faroussia",29.9595144,31.2589346],["Aziz Hassan","Businessman and industrialist; president, Egyptian Rice Mills and other companies","109, Route de l'Armée, Ibrahimieh, Alexandria; summer: Kiosk 36, Sidi","BMis.hAr .N, Eo..A 2.,C R.,a Am.Sle.hC., Y.C.E., J.C., A.C.E. (Ecurie de Courses)",null,null],["Azmi, Mohamed","Lawyer at the Court of Cassation; former public prosecutor","34, Sh. Yehia Pacha Ibrahim, Zamalek, Cairo","Club de Magistrats",30.0609444,31.2234375],["Azzam, Abdelrahman","Diplomat; former Secretary General of the Arab League; former Egyptian Minister to Romania","16, Sh. Lazoghli, Helwan; and 124, Sh. El-Nil, Giza","M.A., G.S.C.",29.8440453,31.3291562],["Abadir, Youssef Adly","Engineer; Director-General, N.A.C.I.T.A. Co.; former lecturer","3, Sh. Firdous, Zamalek, Cairo","G.S.C.",30.0609422,31.219709],["Abaza, Abdallah Fikri","Company president/administrator; former Under-Secretary of State for Commerce & Industry","5, Sh. Chérif Pacha, Cairo","G.S.C., C.E.C.P., N.S.C., E.C.U., C.C. (Président)",30.0444196,31.2357116],["Abaza, Aziz","Chairman/managing director, Imprimerie Misr; former senator; man of letters","17, Sh. Maahad Al-Swisry, Zamalek, Cairo; summer: 343 Route de l'ArmNéeo,n","Re alimstleedh, Alexandria",30.0609422,31.219709],["Abaza, Fikri","Journalist/editor of \"Al-Moussawer\"; lawyer; former deputy","Immobilia, 26, Sh. Chérif, Cairo","N.S.C., A.C.E.",30.0488876,31.2419536],["Abaza, Fouad","Company president/administrator; former senator","6, Sh. Rashdan, Dokki, Cairo","M.A., G.S.C., C.A., S.P.C., R.C. of Cairo",30.0361575,31.2129912],["Abaza, Mahmoud Soliman","Medical adviser, Misr Weaving & Spinning Co.; company director; former Asst. Under-Sec. for Public Health","79, Sh. Toman Bey, Koubbeh Palace, Cairo","H.S.C., S.P.C.",30.0988829,31.3020746],["Abaza, Osman","Former Under-Secretary of State for Finance; company administrator; author","20, Sh. Hassan Sabry, Zamalek, Cairo; also \"Abaza\", Route des PyramidGe.sS,",".GCi.z, aC; .sSu.Pm.,m Ce.rE: .Sincuris, Fayoum",30.056256,31.2199109],["Abaza, Shoukry","Consulting engineer; former Under-Secretary of State for Communications","15, Sh. Nabatat, Garden City, Cairo","M.A., A.C.E., G.S.C., R.C. of Cairo, Union Interalliés (Paris)",30.038858,31.2327788],["Abbas Amer, Dr.","Principal Medical Officer, Fever Hospital","62, Av. Horreya, Alexandria","A.C.E.",31.2000924,29.9187387],["Abboud, Ahmed Mohamed","Industrial engineer and financier; president, Khedivial Mail Line; company administrator","Sh. Dr. Boyoumi, Zamalek, Cairo; summer: \"Carmel\", Zizinia, Ramleh,","AlMex.Aan.,d Gria.S.C., T.C.E., A.S.C., N.S.C., A.C.E., C.E.C.P., A.R.C., Y.C.E., Ecurie de Courses",30.0609422,31.219709],["Abbouda, Moustafa","General Manager, Egyptian Cement Office; former Asst. Under-Secretary of State","13, Sh. Eflictoun, Héliopolis, Cairo","H.S.C.",30.112315,31.3438507],["Abdel Ahad, Armand Selim","Director, Caltex (Egypt) S.A.E.","8, Sh. Kasr el-Nil, Cairo","G.S.C.",30.0432583,31.2325889],["Abdelaziz Mohamed (A.M.I. Mech. E.)","Engineer; managing director, Smelting Co.; former Director General of Industry","37, Road 79, Maadi, Cairo; Ezba el Oussim","M.S.C., U.C.E.",29.9615263,31.2604621],["Abdelfattah Hassan (avocat)","Lawyer; former Minister of Social Affairs; former senator","13, Sh. Ibrahim Naguib, Garden-City, Cairo","N.S.C.",30.0379954,31.2331793],["Abdelfattah Hassan, Miralai","Colonel; Ambassador; head of Egyptian UN delegation, Geneva; former Minister of State","12, Sh. el-Gezira, Zamalek, Cairo","G.S.C., A.C.E.",30.0609422,31.219709],["Abdelfattah Ibrahim Aly, Lewa","Major-General (Lewa)","18, Sh. Rashid, Héliopolis, Cairo","A.C.E.",30.0909224,31.3127279],["Abdelghaffar, Ahmed","Former Minister of Agriculture; former senator","30, Boul. Fouad I, Maadi, Cairo","M.A., G.S.C.",29.9595144,31.2589346],["Abdelhakk, Abdel Hamid","Lawyer; former Minister; former senator; president, National Metal Industries","Imm. Al-Chams, Sh. Ilhamy, Garden-City, Cairo","N.S.C., A.C.E., C.Y.C.",30.0380584,31.2325889],["Abdelhalim Mahmoud Aly","Industrialist; former MP","11, Sh. Haroun, Dokki, Cairo","R.C. of Cairo",30.0341615,31.2159596],["Abdelhamid, Dr. Ahmed Nazmy","Sub-Governor, National Bank of Egypt; economist","401 Tarik El-Horreya, Moustafa Pasha, Ramleh, Alexandria; and Sh.","ElhaGm.Sy,. CT.a, gCh.eRr. CBl.dg., Kasr el-Dubara, Cairo",31.931566,34.872938],["Abdelhamid Hassan","Former Under Secretary for Commerce & Industry","6, Sh. Boutros Ghali Pacha, Héliopolis, Cairo","H.S.C.",30.0927503,31.3202901],["Abdelkader El-Naggar","Businessman; former deputy","El-Naggar 9, Road 49, Smouha City, Ramleh, Alexandria","A.C.E., C.E.C.P., A.S.C., Y.C.E.",31.2100636,29.9622297],["Abdellatif Mahmoud","Lawyer; former Minister of Agriculture; former senator","17, Sh. Maahad El-Swisry, Zamalek, Cairo","A.C.E., C.S.P., N.S.C.",30.0609422,31.219709],["Abdelmaksud Ahmed","Former president/managing director, Banque Misr; company administrator","Sariakos, Al-Marg, near Cairo","H.S.C.",30.15469,31.3549163],["Abdelmessih, Georges B.","Counsellor, Belgo-Egyptian Commercial Society","22, Sh. Gherrata, Heliopolis, Cairo","H.S.C.",30.112315,31.3438507],["Abd El-Moneim, Mohamed","Rentier","9, Av. de Koubbeh, Héliopolis, Cairo","M.A., G.S.C., A.C.E., C.E.C.P., C.Y.C., H.S.C., Y.C.E.",30.0988829,31.3020746],["Abdelmonsef Mahmoud, Lewa","Major-General (Lewa); former Under Secretary for Communications","14, Rue Dentamaro, Sidi Gaber, Ramleh, Alexandria","A.C.E.",31.2207667,29.937212],["Abdelnabi, Ahmed Mahmoud","Landowner; lawyer","Imm. Farid el-Atrach, Sh. el-Nil, Dokki, Cairo; and Rue Mouskar el RumaNnoi,","nIme mlis.t eMdahrousa, Rushdy, Alexandria; also Minchaet Abdelnabi, 1 Aga",30.0382661,31.2114354],["Abdelnabi, Mohamed Mahmoud","Landowner; former MP","4, Sh. Ahmed Hishmat Pacha, Zamalek, Cairo","N.S.C.",30.0664616,31.2211487],["Abdelnour, Amin Fakhry","Sub-director, Egyptian Cement Office; company administrator","8, Sh. Saleh Ayoub, Zamalek, Cairo","G.S.C., H.S.C., R.C. of Cairo",30.0592378,31.2184952],["Abdelnour, Kamal Fakhry","Farmer and businessman","16, Sh. Ahmed Hishmat, Zamalek, Cairo","G.S.C.",30.0664616,31.2211487],["Abdelrahman, Mohamed Shafik","Former Dean and Professor, Faculty of Engineering","28, Road 6, Maadi, Cairo","M.S.C.",29.9553665,31.2596125],["Abdelrazik, Ismail","Landowner; former MP","20, Sh. Kamal Helmy, Dokki, Cairo","A.C.E.",30.0382661,31.2114354],["Abdelwahab Ezzat","Former counsellor at the Court","12, Sh. Nazli Halim, Pyramides, Cairo","N.S.C.",30.0444196,31.2357116],["Abdelwahab, Lewa Hassan","Major-General (Lewa); director of companies; former senator","58, Sh. Kasr-El-Aini, Cairo","M.A., Y.C.E., A.C.E., C.E.C.P.",30.0337153,31.2333691],["Abdelwahab, Ibrahim","Lawyer; former Minister of State","4, Sh. De Martino, Héliopolis, Cairo","G.S.C., H.S.C., A.C.E., T.C.E., R.C. of Cairo",30.112315,31.3438507],["Abdelwahab Talaat","Former senator","321, Avenue des Pyramides, Giza; summer: 141 Route de l'Armée, SporNtinogn,e","R liasmteldeh",30.0130557,31.2088526],["Barda, Georges J.","Director, Planta & Co.","30, Rue des Pharaons, Alexandria","M.A., A.S.C., A.C.E., New S.C., Y.C.E.",43.5961874,1.4443957],["Barda, James D.","Merchandise broker","1, Rue Young, Alexandria","M.A., Y.C.E., A.S.C.",45.3450212,-72.5170621],["Barda, Lucien","Former lawyer","4, Rue des Fatimites, Alexandria","A.S.C.",null,null],["Barth, Ruediger","Sole acting partner, Continental Distributing Co.; managing director, Codico","4, Road 19, Maadi, Cairo","M.S.C., A.C.E.",29.9602543,31.2685646],["Basiliades, Constantin","Agronomist engineer","3, Sh. Joseph Adda, Alexandria","A.S.C.",null,null],["Economides, Jean","Founder, Crédit Foncier Egyptien; company administrator","43, Sh. Sherif Pacha, Cairo","G.S.C.",30.0444196,31.2357116],["Economides, Michel Ch.","Civil engineer; head of Civil Engineering Dept., Cairo Electric Railways","9, Rue Orabi, Cairo","C.H., H.S.C.",30.0992518,31.2754748],["Eden, Refik Regeb","Company administrator","14, Rue des Pharaons, Alexandria","A.C.E.",43.5955358,1.4441739],["Efflatoun, Mme Salha","Proprietor, Maison Salha (haute couture)","14, Sh. Champollion, Cairo","G.S.C., A.C.E.",30.0444196,31.2357116],["Eid, Christian","Factory agent","19, Sh. Gabalaya, Zamalek, Cairo; summer: Le Zoute, Belgium","A.C.E., G.S.C.",51.3555213,3.3041171],["Eid, Emile G.","Agronomist engineer; industrialist","15, Midan el-Tahrir, Cairo","G.S.C.",30.0444283,31.2357637],["Eid, Pierre","Founder, Banque Belge et Internationale en Egypte; company administrator","28, Rue Saint Genis, Moustafa, Ramleh, Alexandria; and 21, Sh. Ismail","PGa.cSh.Ca,. ,G Aa.Srd.eCn.-City, Cairo",null,null],["Eid, Raymond","Physician; company administrator","14, Sh. el-Gezira, Zamalek, Cairo","G.S.C., C.Y.C., C.E., A.C.E., T.C.E.",30.0609422,31.219709],["Ekberg, Erik Wilhelm","Consul-General for Sweden","11, Sh. Abdelrahim Sabri, Dokki, Cairo","G.S.C.",30.0382661,31.2114354],["El-Aguizy, Dr. Sadik","Former president, Court of Appeal","11, Sh. Omar Ibn el Khattab, Héliopolis, Cairo","H.S.C.",30.0914127,31.3406011],["El-Atrache, Farid","Music composer and film producer","\"Dar El-Hana\", Sh. Adel Aboubakr, Zamalek, Cairo; and Imm. Farid El-AtNraocnhee",",l iSsthe.d el-Nil, Giza",30.0269539,31.2244384],["El-Attal, Mahmoud","Vice-president and administrator, Banque Misr","9, Sh. Talaat Harb, Alexandria; and 8, Sh. Ibn Zanki, Cairo","A.C.E., G.S.C., C. Com., R.C. of Cairo",30.0444196,31.2357116],["El-Bahnassaoui, Mohamed Kamel","President of the Court of Appeal; author","127, Route de l'Armée, Alexandria","G.S.C., N.S.C., Club des Magistrats, Ass. des Philatélistes",null,null],["El-Baroudi, Ashraf Sami","Rentier","9, Sh. Willcocks, Zamalek, Cairo","G.S.C., A.C.E., C.E.C.P.",30.0609422,31.219709],["El-Dib, Mohamed Abdelmoneim","Cotton merchant","6, Rue Morrison, Rushdy, Ramleh, Alexandria","M.A., A.S.C.",31.2000924,29.9187387],["El-Difrawi, Mohamed Abdelhamid","Consulting petroleum engineer; former Director General, Mines & Quarries Dept.","1, Sh. Yefeh Ibn Zeid, Giza","N.S.C.",30.0130557,31.2088526],["Eleftheris, Nico G.","General merchant and manufacturers' agent","7, Sh. Seloull, Giza","C.H., G.S.C.",30.0130557,31.2088526],["Elekdjian, A.","Manager, Internal Banking Operations, Bank Al-Goumhouria","3, Sh. Habib Lotfallah, Zamalek, Cairo","T.T.C.",30.0609422,31.219709],["El-Etafi, Ali Ahmed Sonbol","Under-Secretary of State, Ministry of the Treasury; former Director of Customs","12, Sh. el-Messaha, Dokki; and Sh. Mohamed Farid Wagdi, Manial el-RoNdoanhe,","Clisatierod",30.0354775,31.2145034],["El-Fakahany, Ahmed Labib","Division Manager, Esso Standard (Near East)","29, Sh. Hassan Sabry, Zamalek, Cairo","G.S.C.",30.056256,31.2199109],["Elfar, Mohamed Zaki","Engineer; agricultural expert","33, Sh. Kasr el-Aali, Garden-City, Cairo","C.S.P., Y.C.E.",30.0349997,31.231466],["El-Faransawi, Mohamed Zaki","Chief Inspector, National Bank of Egypt","10, Sh. Wadi el-Nil, Maadi, Cairo","M.S.C.",29.9572133,31.2559276],["El-Gammal, Mohamed Hussein","Engineer; chairman and managing director, Soc. Misr de Filature","Kafr El-Dawar (company address)","M.A. (Alex.), A.C.E., Y.C.E., A.S.C., G.S.P.",31.1340357,30.133566],["El-Hakim, Ahmed Choukri","General Manager, Misr Insurance Co.","Osiris Bldg., Sh. El Zahra, Kasr el-Doubara, Cairo","G.S.C., M.S.C., N.S.C.",30.0444196,31.2357116],["El-Hamamsy, Dr. Ahmed Kamel","Lecturer and orthopedic surgeon","18, Sh. Gabalaya, Zamalek, Cairo","G.S.C.",30.0541304,31.2181764],["Elia, Albert","Cotton merchant and exporter","63, Av. Horreya, Alexandria","A.S.C., A.C.E., Y.C.E.",38.8275189,-77.0724104],["Eliakim, Israel","Jeweller","86, Avenue du Nil, Giza","A.C.E.",30.0130557,31.2088526],["Eliassides, Constantine","Branch Manager, Bank of Alexandria","62, Rue St. Saba, Alexandria","C.H.",31.2000924,29.9187387],["El-Imary, Dr. Abdelgalil","Governor and President, National Bank of Egypt; former Minister of Finance","12, Sh. Ismail Mohamed, Zamalek, Cairo; summer: 7 Miami, Montazah,","RNaomnele lhis,t Aedlexandria",30.0609422,31.219709],["El-Kafrawi, Dr. Abbas Kamel","Physician","11, Sh. Kasr-El-Aaly, Garden-City, Cairo","M.A., G.S.C., C.S.P.",30.0349997,31.231466],["El-Katib, Dr. Abdallah","Dean, Faculty of Medicine","12, Sh. Hindawi, Dokki, Cairo","G.S.C., U.C.E.",30.0382661,31.2114354],["El-Khadem, Mohamed","Egypt director, Air Liban","157, Av. 26 Juillet, Zamalek, Cairo","G.S.C., C.E.C.P., C.R.C., R.C. of Heliopolis, Skal",30.0609422,31.219709],["El-Kholy, Mourad Mohamed, Lewa","Major-General (Lewa); police officer; law graduate","8, Sh. Comanos, Heliopolis, Cairo","H.S.C.",30.112315,31.3438507],["El-Kouni, Mustafa","Chairman and Managing Director, Egyptian Cotton, Yarn & Trading Co.","96, Midan Koubri El Galaa, Giza","G.S.C., C.C., M.A. (Alex.)",30.0009278,31.1891214],["El-Kurdi, Hamdi","Marketing Assistant, Esso Standard (Near East)","15, Sh. el-Nabatat, Garden-City, Cairo","C.E.C.P., Egyptian Cultural Union",30.038858,31.2327788],["El-Manzalaoui, Moustafa","Lawyer; company administrator","10, Sh. Chagaret el-Dorr, Zamalek, Cairo","M.A.",30.0613327,31.2187642],["El-Mehelmi, Mahmoud","Engineer-architect","112, Av. du 26 Juillet, Zamalek, Cairo","G.S.C., N.S.C.",30.0609422,31.219709],["El-Monasterly, Ahmed Fouad","Rentier","5, Sh. Colombaroli, Zamalek, Cairo","A.C.E., G.S.C.",30.0609422,31.219709],["El-Monasterly, Mohamed Amin Fouad","Former Ambassador of Egypt to Belgium","14, Sh. Soliman Pacha, Cairo","M.A., A.C.E.",30.0444196,31.2357116],["El-Monasterly, Osman Fouad","Landowner","Cairo (no street given)","A.C.E.",30.0444196,31.2357116],["El-Nahas, Sir Moustapha","Former Prime Minister of Egypt","9, Sh. el-Nabatat, Garden-City, Cairo","A.C.E.",30.038858,31.2327788],["El-Nimr, Mohamed Taha","Under-Secretary of State, Ministry of Education","20, Sh. Saray el-Gezira, Zamalek, Cairo","C.C.",30.0570791,31.2239254],["Eloui, Aziz","Engineer; Director of Companies","1, Sh. Ilhamy Pasha, Kasr ad-Dubara, Cairo","M.A., A.C.E.",30.0444196,31.2357116],["Eloui, Kamal","Director of Companies","2, Sh. el-Faskieh, Garden-City, Cairo; summer: 23 Route de l'Armée,","ChMat.bAy.,, RAa.Cm.lEe.h, ,G A.lSe.xCa.n, dYr.iCa.E., C.E.C.P.",30.0380584,31.2325889],["El-Rafei, Lewa Ahmed Said","Major-General (Lewa); Inspector General, Farghaly Cotton and Investment Co.","6, Sh. Mokbel Pasha, Glymenopoulo, Ramleh, Alexandria","A.S.C., Egyptian Army Officers Club",31.2396967,29.9579234],["Fadel, Hussein Omar","Director, Cairo branch, Soc. Commerciale d'Egypte","9a, Sh. Ahmed Hishmat, Zamalek, Cairo","C.E.C.P., A.C.E.",30.0664616,31.2211487],["Fahmy, Hussein","Former Minister of Finance; former senator; president, Banque Al-Goumhouria","9, Sh. Maspero, Cairo; and 7, Sh. Stross, Rushdy, Ramleh, Alexandria","M.A., A.C.E., Y.C.E., H.S.C., R.C. of Alex.",31.2000924,29.9187387],["Falaki, Mahmoud Saleh","Vice-president, Cairo Electric Railways & Heliopolis Oases Co.; company administrator","23, Sh. Gabalaya, Zamalek, Cairo; summer: 3 Rue Adisi, Glymenopoulo,M","R.Aam., lGeh.S, .ACle.xandria",30.0541304,31.2181764],["Fanous, Gamil Akhnoukh","Advocate; former senator","Sh. el-Hilali, Assiut","A.C.E.",27.1783117,31.1859257],["Fanous, Sami Akhnoukh","Landowner","\"Osiris\", 108, Sh. Gabalaya, Zamalek, Cairo","A.C.E.",30.0541304,31.2181764],["Fares, Henri","Lawyer; company administrator","14, Sh. Hassan Sabry, Zamalek, Cairo","G.S.C., C.E.C.P.",30.056256,31.2199109],["Farghaly, Abdelaziz Ahmed","Cotton exporter; Managing Director, Farghaly Cotton & Investment Co.","24, Sh. Garstin, Moustapha, Ramleh, Alexandria","M.A., A.S.C., A.C.E. (Ecurie de Courses)",31.931566,34.872938],["Farghaly, Mohamed Ahmed","Cotton exporter; former senator","654, Horreya Avenue, Gianaclis, Ramleh, Alexandria","M.A., A.S.C., New S.C., A.C.E., R.C. of Alex. (Ecurie de Courses)",31.2428463,29.9694255],["Gabr, Mohamed Chafik","Engineer; former MP","4, Sh. el-Hesn, Giza","A.C.E.",30.0091506,31.205371],["Gabr, Aly Labib","Architect; Professor of Architecture","22, Sh. Ibn Zanki, Zamalek, Cairo","A.C.E., G.S.C., C.S.P., N.S.C.",30.0570583,31.2228057],["Gaekwad of Baroda, Capt. H.H. Maharaja FatehsinghraPoarliamentary","Secretary to the Minister of Defence, India","Laxmi Vilas Palace, Baroda, India","Cricket Club of India, Bombay; Willingdon Sports Club, Bombay; Radio Club, Bombay; N.S.C.I.; M.P.C.; Gymkhana, Baroda; M.C.C. England",22.2939855,73.1917008],["Galal, Hussein","Former senator; president, Associated Industries; businessman","22, Sh. Badrawi Ashour, Dokki, Cairo; and Imm. Wakf No. 2, Chatby,","AlexNaonnder ilaisted",30.0382661,31.2114354],["Galal Sabry, Brigadier","Brigadier","Al-Chams Bldg., Giza Ave., Cairo","G.S.C.",41.0007288,-98.5953254],["Gallad, Edgard","Lawyer; former senator; owner-editor, \"Journal d'Egypte\"","41, Sh. Orouba, Heliopolis, Cairo","G.S.C., A.C.E., N.S.C., C. Sy., R.C. of Cairo, Devonshire Club (London)",30.0903232,31.3328952],["Gantes, Ignace","Lawyer; company administrator","73, Rue Rassafah, Alexandria","M.A., A.S.C., A.C.E., Y.C.E.",null,null],["Gargour, Richard","President, Modern Food Co.","3, Sh. Comanos Pacha, Héliopolis, Cairo","H.S.C.",30.112315,31.3438507],["Garranah, Dr. M. Zoheir","Lawyer; company administrator; professor of public law","5, Sh. Hoda (route de Suez), Heliopolis, Cairo","M.A., G.S.C., N.S.C., H.S.C., R.C. of Cairo",30.112315,31.3438507],["Gasche, Linus","Industrialist; president, Filature Nationale d'Egypte","16, Rue d'Aboukir, Bulkeley, Ramleh, Alexandria; summer: 229 ZollikerstMra.sAs.e,",",A Z.Su.rCic.h, A.C.E., Y.C.E., R.C. of Alex.",31.2342903,29.9601223],["Habachi, Sir Saba","Lawyer; company administrator; former minister; former senator","\"Bergolla\", 131, Sh. Masr-wal-Soudan, Koubbeh-Garden, Cairo","G.S.C., H.S.C., Y.C.E., R.R.C., T.C.E., R.C. of Cairo",30.0444196,31.2357116],["Habib, Fouad","Automobile agent","Ahram Gardens, near Mena House, Pyramides, Cairo","C.O., A.S.C., C.Sy.",30.0444196,31.2357116],["Hachem, Dr. Mohamed","Lawyer; doctor of law; former minister; former deputy","17, Sh. Maahad el-Swisry, Zamalek, Cairo","M.A., A.C.E.",30.0609422,31.219709],["Haggar, Dr. Georges Joseph","Physician-surgeon","28, Av. 26 Juillet, Imm. Haggar, Port Said","C.O., T.C.E., C.E.C.P., C.N., M.T., S.C.P.F.",31.2652893,32.3018661],["Hakim, Raymond","Administrative director, Yacoubian Frères, Hakim & Co.","5, Sh. Nabatat, Garden City, Cairo","G.S.C., C.Y.C.",30.038858,31.2327788],["Hakim, Youssef","Merchant; industrialist; company administrator","14, Sh. el-Gezira, Zamalek, Cairo","G.S.C., A.C.E.",30.0609422,31.219709],["Hakki, Abdul-Rahman","Former Egyptian Ambassador to Great Britain","10, Sh. Ahmed Nessim, Giza","M.A., G.S.C., C.S.P.",30.0130557,31.2088526],["Hamada, Abdelrahman","Chairman, Soc. Misr pour la Filature et le Tissage; company vice-chairman","4, Sh. Soliman Pacha, Cairo","M.A., G.S.C., A.C.E., C.S.P., Y.C.E.",30.0444196,31.2357116],["Hamada, Dr. Gawad","Orthopaedic surgeon; former professor","441, Av. Horreya, Rushdy-Pasha, Ramleh, Alexandria","M.A., A.C.E., C.E.C.P., A.S.C., Y.C.E.",38.804693,-77.0435257],["Hamada, Mohamed","Industrialist; president, National Starch Co.","281, Av. Horreya, Sporting, Ramleh, Alexandria","M.A., C.S.P., C.Sy., A.C.E.",38.804693,-77.0435257],["Hamamsy, Galaleddin","Managing Director, Middle East Information Agency","3, Sh. Ilhamy, Garden-City, Cairo","G.S.C., N.S.C.",30.0380584,31.2325889],["Hamed Soliman","Civil engineer; Managing Director, Helwan Portland Cement; former Minister of Works","11, Sh. Ebn Zanki, Zamalek, Cairo","C.S.P.",30.0570583,31.2228057],["Hammad, Shawkat","Director, Orient Textile Co.","Sh. Elhamy, Tagher Bldg., Garden City, Cairo","G.S.C., A.C.E.",30.0380584,31.2325889],["Hammad, Amir el-Bahr Youssef","Director General of Ports and Lights","32, Sh. Abdellatif El-Sofani, Sidi Gaber El-Gameh, Ramleh, Alexandria","A.S.C., Y.C.E., A.C.E., C.E.C.P., Officers'",31.2207667,29.937212],["Hamza, Ahmed","Former Minister of Supply; former senator; industrialist","24, Sh. Saray el-Gézira, Zamalek, Cairo","G.S.C., El-Nadi El-Masri, A.C.E.",30.0570791,31.2239254],["Hamza, Hassan Hassan","Director of Companies","18, Sh. Addy, Dokki, Cairo","N.S.C., C.E.C.P.",30.0382661,31.2114354],["Hamza, Hassan Kamel","Stevedoring and general contractor; former MP","Kamel Hamza's Bldg., Port-Said; and Sh. Ismail, Suez","Egyptian Shooting Club; Egyptian Touring Club (President), Suez",29.9667903,32.5498277],["Hamza, Mohamed Abdelmalek","Director of Companies; former Egyptian Minister to Turkey","126, Route des Pyramides, near Kom el-Akhbar, Cairo","M.A., G.S.C., A.C.E., C.E.C.P.",30.0444196,31.2357116],["Handoussa, Dr. Ahmed El-Sayed","Former Dean, Faculty of Medicine; Professor of Laryngology","2, Sh. Nawal, Dokki, Cairo","G.S.C.",30.0452858,31.2125399],["Hanna, Charles Bushra","Landowner; Director of Companies","18, Sh. Gezira, Zamalek, Cairo","M.A., A.C.E., G.S.C., J.C.E., Y.C.E. (Ecurie de Courses)",30.0609422,31.219709],["Hanno, Abdelmoneim","Landowner; former attaché, Banque Misr","12, Rue Said Pacha, Gianaclis, Ramleh, Alexandria; and Rue des PyramNidoense,","Glisitzead; summer: cité \"Hannoville\", Agami, Alexandria",31.2428463,29.9694255],["Harari, René C.","Administrator-delegate, Alexandria Industrial Containers","31, Rue Alleman, Rouchdi, Ramleh, Alexandria","A.S.C., A.C.E., G.S.C.",31.931566,34.872938],["Harb, Mohamed Abdel Aziz Talaat","Administrator-delegate, Soc. Misr pour l'Industrie et le Commerce des Huiles","Sh. el Orouba, Héliopolis, Cairo; summer: Avenue de l'Armée, Chatby,","RHam.Sle.Ch., Héliolido",30.0903232,31.3328952],["Hare, Raymond Arthur","American Ambassador to the UAR","5, Sh. Ahmed Pasha, Garden City, Cairo","G.S.C.",30.0390945,31.2320438],["Kabbabe, Chakib","Branch Manager, Bank of Alexandria","11, Sh. Yehia Pasha Ibrahim, Zamalek, Cairo","G.S.C.",30.0609444,31.2234375],["Kamal, Dr. Ahmed Mohamed","Director and Professor of Epidemiology; W.H.O. Health Adviser","8, Sh. Hoda Shaarawy, Cairo","Doctors' Club",30.0459088,31.2402003],["Kandil, Abdel Hamid","Manager for Egypt, British Tabulating Machine Co.","3, Sh. Ahmed Moukhtar Hegazi, Rodah, Cairo","N.S.C.",30.0444196,31.2357116],["Karam, George Tewfick","President and administrator-delegate, Commercial & Estates Co. of Egypt","438, Avenue El-Horreya, Rushdy Mansions, Imm. Heykal, Rushdy, RamlMeh.A,","A.,l eAx.San.Cd.r,i aY.C.E., C.Sy., A.C.E., C.E.C.P., R.A.C. Assoc. England",null,null],["Katz, Dr. Fritz","Surgeon-in-chief, Israelite Hospital, Alexandria","2, Avenue Horreya, Alexandria","M.A., A.S.C., A.C.E., C.E.C.P., T.C.E., New S.C.",31.2000924,29.9187387],["Khayatt, Albert","Landowner; former deputy","14, Sh. Allenby, Moustapha-Pacha, Ramleh, Alexandria; and Assiut","M.A., A.S.C., C.S.P., H.S.C., A.C.E.",27.1783117,31.1859257],["Khayatt, Mme Vve Amin","Rentier","621, Av. Horreya, Ramleh, Alexandria","G.S.C.",38.804693,-77.0435257],["Khayatt, Maurice","Lawyer","11, Sh. Ibn Zanki, Zamalek, Cairo","A.C.E.",30.0570583,31.2228057],["Khayatt, Robert H.","Rentier; company administrator","\"Yeldiz\", 4, Sh. Ibn Nabata, Zamalek, Cairo","M.A., G.S.C., A.S.C., A.C.E., T.C.E.",30.0570583,31.2228057],["Lackany, Sanny","Director of Companies","25, Sh. Mohd. Mazhar, Zamalek, Cairo","R.C. of Heliopolis",30.0673115,31.2221948],["Lagnado, Joseph S.","Factory representative; company administrator","11, Sh. el-Saleh-Ayoub, Zamalek, Cairo","A.C.E., T.T.C.",30.0592378,31.2184952],["Lagonico, Theodore","Not stated","7, Rue Corinthe, Alexandria; summer: Lausanne, Switzerland","M.A. (Caire et Alex.), Y.C.E., A.C.E.",46.5196535,6.6322734],["Lakah, Henry","Former lawyer; doctor of law","19, Sh. Allam el-Dine, Cléopâtra, Ramleh, Alexandria","A.S.C.",31.2157484,29.9220814],["Lambiotte, O. Ellsworth","Vice-president and administrator-delegate, Banque Belge et Internationale en Egypte","10, Rue Pasteur, Rond-Point, Alexandria","M.A. (Caire et Alex.), G.S.C., A.S.C., Y.C.E., C.Sy., A.C.E., C.E.C.P.",31.2000924,29.9187387],["Lascaratos, Constantin Gerassimos Typaldos","Branch Manager, Cory Bros. & Co. Ltd.","Avenue Helene, Port-Tewfik","C.I.C.S., R.C. of Port-Tewfik",null,null],["Maccas, Antoine","Microbiologist-chemist","19, Sh. Adly Pacha, Cairo","C.H.",30.0513244,31.2448464],["Madkour, Dr. Ibrahim Bayoumi","Member, Academy of Arabic Language; former minister; senator","3, Sh. el-Nil, Giza","M.A., G.S.C.",30.0130557,31.2088526],["Magar, Mounir","Automobile agent; company administrator","65, Av. Horreya, Alexandria","M.A., A.C.E.",38.8275189,-77.0724104],["Magdi, Dr. Ibrahim","Professor of Gynaecology and Obstetrics","Sh. Boulos Hanna, Dokki, Cairo","A.C.E., G.S.C.",30.0413797,31.2167156],["Maggiar, Alfred J.","Director of Companies","34, Sh. Mohamed Mazhar, Zamalek, Cairo","G.S.C., M.S.C., T.C.E., M.Y.C.",30.0673115,31.2221948],["Maggiar, Wilfrid J.","Director, Al-Chark Advertising","34, Sh. Bahgat Pacha Aly, Imm. Nimetallah, Zamalek, Cairo","G.S.C., M.S.C., T.C.E.",30.0691942,31.2197574],["Maher, Dr. Aly","Former Prime Minister; former senator; administrator, Crédit Foncier Egyptien","Dahabia, Sh. El-Gabalaya, Zamalek, Cairo; and 2 Sh. El-Tahawiya, GizaM;","s.Aum., mGe.Sr:. CE.z, bAe.Ch,. EK.a, sCr .EEl.-CA.kPh.dar, near Alexandria",30.0651417,31.2141638],["Maher, Dr. Mahmoud","Managing Director, National Electro-Medical & Chemical Co.; former Director General, Medico-Legal Dept.","5, Sh. Haroun, Giza","A.C.E.",30.0130557,31.2088526],["Maher, Mustafa","Director of Companies; former Under Secretary for Commerce and Industry","1, Sh. el-Kamel Mohamed, Zamalek, Cairo; summer: 423 Route de l'ArmGée.S,",".LCa.urens, Ramleh",30.0609422,31.219709],["Mahmoud Fahmy Aly, Lewa","Major-General (Lewa)","54, Sh. Baron Empain, Heliopolis, Cairo","A.C.E.",30.0866875,31.3303125],["Mahmoud Fahmy Youssef","Former president, Court of Appeal","70, Sh. Helouan, Mounira, Cairo","Club des Magistrats",30.0444196,31.2357116],["Mahmoud Hassan","Former Egyptian Ambassador to Washington; company administrator","18, Sh. Saray-el-Gezira, Zamalek, Cairo; summer: Rue Enfance HeureusMe.,A","S.,i dGi-.BSi.sCh.r,, AR.aCm.Ele.,h A.S.C., Y.C.E.",30.0570791,31.2239254],["Mahmoud Mansour","Lawyer; former Prosecutor General; landowner","10, Sh. el-Diwan, Garden-City, Cairo; and 43 Sh. Hamed Gouda, Maadi","C.S.P., Club des Magistrats",30.0314767,31.2311676],["Mahmoud Mohamed Mahmoud","Lawyer; former minister; former president, Court of Accounts; former deputy","8, Sh. Salaheddin, Zamalek, Cairo","M.A., G.S.C., A.C.E.",30.0587589,31.2186742],["Mainzer, Dr. Fritz","Professor; cardiologist","63, Av. Horreya, Alexandria","A.S.C., Y.C.E.",38.8275189,-77.0724104],["Makar, Dr. Naguib","Surgeon; former Professor of Surgery and Urology","12, Sh. Hassan Sabri, Zamalek, Cairo","G.S.C.",30.056256,31.2199109],["Makhlouf, Mahmoud Hassanein","Attorney; Legal Adviser, Sahara Petroleum Co.; former prosecutor","3, Sh. El-Aziz Osman, Zamalek, Cairo","G.S.C., N.S.C., C.E.C.P.",30.0586324,31.2202636],["Makram Ebeid","Former Minister of Finance; lawyer; former bâtonnier; former deputy","Sh. el-Toubgia, Manchiet el-Bakri, Cairo; summer: Route de l'Armée,","SidMi-B.Ais.h, rG, .RSa.Cm.l,e Hh.S.C., N.S.C.",30.0444196,31.2357116],["Makram Ebeid, Fikri","Lawyer at the Court of Cassation","8, Sh. El-Assiouty, Heliopolis, Cairo","A.C.E.",30.1300812,31.3270636],["Makram Ebeid, Hilmi","Vice-president, Court of Appeal","5, Sh. Ibrahim Naguib, Kasr ad-Doubara, Cairo","G.S.C.",30.0379954,31.2331793],["Maksud, Henry","Lawyer; company administrator","2, Avenue Horreya, Alexandria","M.A., A.C.E., Y.C.E.",31.2000924,29.9187387],["Maksud, René A.","Commercial director, Delta Trading Co.; company administrator","9, Rue Maksud, Smouha-City, Alexandria","M.A., A.S.C., A.C.E., Y.C.E.",31.2155235,29.9420061],["Nacamuli, Emmanuel","Lawyer","84, Av. Horreya, Alexandria","A.S.C.",38.8275189,-77.0724104],["Nacamuli, George","Company administrator","72, Sh. Lavison, Bulkeley, Ramleh, Alexandria","A.S.C., A.C.E.",31.2308364,29.9562236],["Nachat, Dr. Hassan","Industrialist; former ambassador; president, Soc. Nationale du Papier","14, Sh. El-Gezira, Zamalek, Cairo; summer: Domaine de Teyba, AlexandMria.A.,","C.E.C.P., C.S.P.",30.0609422,31.219709],["Nader, Michel S.","Exporter","56, Boul. Sultan Hussein, Alexandria","A.S.C., New S.C.",31.2000924,29.9187387],["Naggar, Jacques B.","President and administrator-delegate, Banque Suarès","59, Sh. Borchgrevink, Saba-Pacha, Alexandria","M.A., A.S.C., A.C.E., New S.C.",31.2000924,29.9187387],["Naggar, Michel Afifi","Electrical engineer; founder, Banque de l'Union Commerciale","6, Rue Hafez el-Sayed, Glymenopoulo, Ramleh, Alexandria","A.S.C., C.Sy.",31.2377217,29.9604839],["Naggar, Moise Z.","Exchange agent","23, Sh. Gamaleddin Abou el-Mahasen, Garden-City, Cairo","A.C.E., T.C.E.",30.0380584,31.2325889],["Naggar, Zaki","Exchange agent","23, Sh. Gamaleddin Abou el-Mahasen, Garden-City, Cairo","G.S.C., A.C.E.",30.0380584,31.2325889],["Naguib, Hosni","Technical counsellor, Soc. Misr pour le Théâtre et le Cinéma; former Director General, State Broadcasting","Palais, Route des Pyramides, Cairo","M.A., A.C.E., C.S.P.",30.0444196,31.2357116],["Naguib, Iskandar Azmi","Lawyer; former diplomat; former Director General, Scribe Egyptien S.A.E.","28, Sh. Hassan Sabry, Zamalek, Cairo; summer: 433 Ave. Horreya, RushGd.iS,","R.Ca.mleh",30.056256,31.2199109],["Nahas, Dr. Albert","Dentist","13, Sh. Rushdy, Ramleh, Alexandria","M.A., A.S.C.",31.231732,29.9499079],["Nahas, Antoine Selim","Architect","19, Sh. Kasr el-Nil, Cairo","A.C.E., C.E.C.P.",30.0432583,31.2325889],["Nahas, Ismet","Sales Manager, Egypt, Middle East Airlines","16, Sh. Saleh Ayoub, Zamalek, Cairo","G.S.C.",30.0592378,31.2184952],["Nahas, Joseph (Ascar Nahas)","Man of letters; author and poet","5, Sh. el-Bergas, Garden-City, Cairo","G.S.C., R.C. of Cairo, Cercle Interallié (Paris)",30.0359754,31.2319844],["Nahas, Nadim","Sub-director, newspaper \"Al-Ahram\"","12, Sh. Darious, Héliopolis, Cairo","H.S.C.",30.112315,31.3438507],["Nahas, Nicolas","Not stated","5, Sh. Willcocks, Zamalek, Cairo","G.S.C., C.O., C.Sy.",30.0609422,31.219709],["Nahas, Dr. Selim L.","Physician","14, Sh. Rushdy, Ramleh, Alexandria","A.S.C., Y.C.E.",31.231732,29.9499079],["Nahman, Armand V.","Merchant; company administrator","37, Rue des Abbassides, Alexandria","M.A., A.S.C., Y.C.E., A.R.C., New S.C.",33.5756543,-7.6007163],["Nahman, Gaston","Director, Cicurel & Co.","179, Sh. Ambroise Ralli, Sporting, Ramleh, Alexandria","A.S.C., A.B.C.",31.2216072,29.9343008],["Nahman, Raphael","Architect","63, Sh. El-Tayar Ahmed Saoud, Bulkeley, Ramleh, Alexandria","M.A., A.S.C., Y.C.E., R.C. of Alex.",31.2000924,29.9187387],["Najar, André","Merchant","59, Road 13, Maadi, Cairo","A.C.E., G.S.C., T.T.C., M.S.C., A.S.C.",29.9565913,31.2649672],["Namazi, Mohamed Aly","Former Minister of Justice; company administrator","5, Sh. Ibrahim Pacha Naguib, Garden-City, Cairo","M.A., C.S.P.",30.0379954,31.2331793],["Na Pombejra, Vivadh","First Secretary, Thai Embassy","23, Sh. Gamal el-Din Abu el-Mahasin, Garden City, Cairo","G.S.C., Egyptian Cultural Union",30.0380584,31.2325889],["Nariman, Fali Rustom","District Manager, Egypt, Air-India International","9, Sh. Maahad el-Swisry, Zamalek, Cairo","G.S.C., Cricket Club of India, Bombay",30.0609422,31.219709],["Nasr, Ernest A.","Proprietor and director, Soc. Choubrah pour le Cinéma et de la Soc. Egyptienne des Films","19, Sh. Gabalaya, Imm. Lebon, Zamalek, Cairo","G.S.C.",30.0541304,31.2181764],["Nasr, Dr. Mohamed Ahmed","Neuropsychiatrist; Director, Chemical Industries Development","10, Sh. Tolombat, Garden-City, Cairo","G.S.C., A.C.E., R.C. of Cairo, Zamalek S.C.",30.0380584,31.2325889],["Nassibian, Hrant","Industrialist and merchant","7, Sh. Saleh Ayoub, Imm. Badrawi, Zamalek, Cairo; summer: Rue Idris","BCe.yE, .MCa.Pn.dara, Ramleh",30.0592378,31.2184952],["Nazeef, Dr. Mohamed","Former Under Secretary for Public Health","51, Sh. Mohamed Mazhar, Zamalek, Cairo","N.S.C., A.C.E.",30.0673115,31.2221948],["Nessim, Azer","Expert accountant","56, Sh. Abdelkhalek Saroit, Cairo; and 30 Rue Tewfiki, Benha","Sporting Club, Benha",30.4659929,31.1848307],["Aziz Boulos","Businessman (commerçant)","73, Sh. El Gamhouria, Cairo","None listed",30.0444196,31.2357116],["Aziz Fadel","Rentier","2, Sh. Moustafa Ragab, Dokki, Cairo","None listed",30.042267,31.2090484],["Aziz Fathy","Rentier","Sh. Adel Abou Bakr, Zamalek, Cairo (no number)","None listed",30.0609422,31.219709],["Aziz Guirguis","Deputy director, Egyptian Land & Building Co.","Imm. Shibeta, Sh. el-Madares, Giza","None listed",29.9911305,31.184439],["Azmi, Dr. Soliman","Physician; former Minister of Public Health; senator; president, Egyptian Red Crescent","5, Sh. Mo… (partly illegible), Zamalek, Cairo","None listed",30.0609422,31.219709],["Azmi Stino","Lawyer","16, Sh. Boyrouth, Héliopolis, Cairo","None listed",30.112315,31.3438507],["Azoury, Jean Botros","Tea broker and commission agent","1, Sh. Mustafa Pasha Kamel, Maleya, Cairo","None listed",30.0444196,31.2357116],["Azoury, Nyhad","Director, insurance company \"L'Epargne\"","6a, Sh. Ismail Mohamed, Zamalek, Cairo","None listed",30.0609422,31.219709],["Azzam, Abdelaziz","Professor of Chemistry, Military College","28, Sh. Bahgat Aly, Zamalek, Cairo","None listed",30.0691942,31.2197574],["Azzam, Dr. Abdelwahab","Former Egyptian Ambassador to Saudi Arabia","9, Sh. Moustapha Réda, Cairo","None listed",30.0444196,31.2357116],["Abaza, Abdel Meguid","Director, food industries section, Dept. of Industry","42 Road 14/85, Maadi, Cairo","None listed",29.9550761,31.2644104],["Abaza, Ahmed Mohamed","Landowner; former MP; director, Banque du Caire","1, Sh. Riad, Giza","None listed",30.0130557,31.2088526],["Abaza, Galal Abdel Hamid","Company president/administrator; former senator","30, Avenue du 26 Juillet, Tantah","None listed",30.7865086,31.0003757],["Abaza, Dr. Hussein El Sayed","Gynaecologist","17, Sh. Maahad El-Swisry, Zamalek, Cairo","None listed",30.0609422,31.219709],["Abaza, Mohamed Nasreddin","Former Registrar-General, Real Estate Registry","64, Road 14, Maadi, Cairo","None listed",29.9558377,31.2665523],["Abaza, Mohamed Wasfi","Councillor of State","Cité des Wakfs, Rues Amira Faiza et Tanta, Embabeh, Cairo","None listed",30.0812727,31.1948106],["Abaza, Sarwat","Lawyer","5, Sh. Hodaiek el-Koubbeh, Cairo","None listed",30.0444196,31.2357116],["Abaza, Soliman Abdallah","Engineer","Sh. Tanta, Wakfs City, Agouza, Cairo","None listed",30.0511223,31.2125529],["Abaza, Soliman Mohamed","Vice-president, Court of Appeal","8, Sh. El-Birgas, Garden City, Cairo","None listed",30.0380584,31.2325889],["Abbas Bayoumi","Chief curator, Egyptian Museum","2, Sh. Kobbet El-Hawa, Shubra, Cairo","None listed",30.0444196,31.2357116],["Abbas El Dabi","Minister Plenipotentiary, Sudanese Embassy","Cairo (no street)","None listed",30.0444196,31.2357116],["Abbas Helmy Rabie, Dr.","Under Secretary of State for Medico-Legal Affairs, Ministry of Justice","3, Sh. el-Bergas, Garden City, Cairo","None listed",30.0359754,31.2319844],["Abbas Mohamed Helmy","Engineer; Deputy Under Secretary for Municipal and Rural Affairs","13, Sh. Aly Pacha Chaaarawi, Koubbeh Gardens, Cairo","None listed",30.0444196,31.2357116],["Abbasy, Dr. Ahmed Shafik","Professor of Pediatrics","20, Sh. Laurens, Ramleh, Alexandria","None listed",31.931566,34.872938],["Abbassy, Dr. Mohamed Abdou","Dean, Faculty of Medicine, Alexandria","Imm. Awad, Rue Ruffer, Rouchdi, Ramleh, Alexandria","None listed",31.931566,34.872938],["Abcarius, J.N.","Businessman","17, Sh. Kasr el-Nil, Cairo","None listed",30.0432583,31.2325889],["Abdallah Aly, Dr.","Professor of Surgery","1, Sh. El-Zahra, Garden City, Cairo","None listed",30.0380584,31.2325889],["Abdallah Aly El-Erian","Professor of International Law","37, Avenue de Giza, Cairo","None listed",30.0444196,31.2357116],["Abdallah, Youssef","Managing Director, International Airsea Center","13, Sh. Kasr el Nil, Cairo","None listed",30.0432583,31.2325889],["Abdeen, Dr. Mahmoud Onsi","Professor, Faculty of Medicine","31, Sh. Allenby, Rushdi, Ramleh, Alexandria","None listed",31.2000924,29.9187387],["Abdelazim Mohamed Ismail","Engineer; Under Secretary for Public Works","16, Sh. Abdelazim, Abbassia, Cairo","None listed",30.0650075,31.2714452],["Abdelazim Youssef Salama, Dr.","Professor, Faculty of Medicine","8, Sh. Soliman Pacha, Cairo","None listed",30.0444196,31.2357116],["Abdelaziz Abdelhai, Lewa","Major-General (Lewa)","2A, Sh. el-Malek el-Mozaffar, Roda, Cairo","None listed",30.0444196,31.2357116],["Abdelaziz Ahmed, Dr.","Engineer","Sh. Gharb El Sharit, Ein Chams, Cairo","None listed",30.0444196,31.2357116],["Abdelaziz Aly","Former Minister of Municipal and Rural Affairs","13, Sh. Sabbagh, Héliopolis, Cairo","None listed",30.112315,31.3438507],["Abdelaziz Fahmy","Lawyer at the Court of Cassation","8, Sh. Salaheddin, Zamalek, Cairo","None listed",30.0587589,31.2186742],["Abdelaziz Fathy (rentier)","Rentier","5, Sh. Ibrahim Naguib, Garden City, Cairo","None listed",30.0379954,31.2331793],["Abdelaziz Fathy, Maj.-Gen.","Major-General; Director General, Egyptian Coastguards","Alexandria (no street)","None listed",null,null],["Abdelaziz Kamel","Counsellor at the Court of Cassation; former senator","Corner Rues Hussein Tewfick & Khatib El-Orobi, Dokki, Cairo","None listed",30.0383072,31.2037547],["Abdelaziz Mohamed (Cour de Cassation)","President of the Court of Cassation","Imm. Bechara, next to Agouza Mosque, Giza","None listed",30.0511223,31.2125529],["Abdelaziz Moustafa, Miralai","Brigadier; Commanding Cavalry Corps, Egyptian Army","Cairo (no street)","None listed",30.0444196,31.2357116],["Abdelaziz Nasser","Lawyer; former Under-Secretary of State for Finance","9, Avenue de Giza, Cairo","None listed",30.0444196,31.2357116],["Abdelaziz Olama","Landowner","55, Sh. Aboubakr el-Saddik, Heliopolis, Cairo","None listed",30.0925671,31.2899992],["Abdelaziz Safwat, Lewa","Major-General (Lewa); Director General, Public Security","68, Sh. Kasr El-Aini, Cairo","None listed",30.0337153,31.2333691],["Abdelaziz Saleh, Dr.","Professor, Faculty of Engineering","72, Sh. Aboubakr el-Saddik, Heliopolis, Cairo","None listed",30.0925671,31.2899992],["Abdelaziz Shaker","Director-General, Egyptian Postal Organisation","16, Sh. Aflatoun, Heliopolis, Cairo","None listed",30.112315,31.3438507],["Abdel Aziz Soliman","Vice-president, Court of Cassation","11, Sh. Mohamed Talaat, Agouza, Cairo","None listed",30.0511223,31.2125529],["Abdel Fattah, Aly","Director, Banque de l'Union Commerciale","56, Rue Choubrah, Cairo","None listed",30.0725361,31.24976],["Abdelfattah El-Toubgui, Dr.","Oculist; Professor, Faculty of Medicine","13, Sh. el-Rahbat, Héliopolis, Cairo","None listed",30.112315,31.3438507],["Abdelfattah Mohamed, Dr.","Dean, Faculty of Science, University of Alexandria","16, Sh. Beirzoni, Ramleh, Alexandria","None listed",31.931566,34.872938],["Abdelgawad Hussein, Dr.","Former Minister of Health; former senator","1, Sh. Zi Osba'h, Giza","None listed",30.0130557,31.2088526],["Abdelghaffar, Ahmed Osman","Director of Companies","30, Boul. Fouad I, Maadi, Cairo","None listed",null,null],["Abdelghaffar, Chamseddin","Company administrator; former senator","Imm. Amr, Sh. el-Giza, Giza","None listed",null,null],["Abdelghani El-Safti, Lewa","Major-General (Lewa)","17, Sh. Mohamed el-Dorri, Agouza, Cairo","None listed",null,null],["Abdelghani Moursi, Lewa","Major-General (Lewa)","11, Sh. Maamal El-Sokkar, Garden-City, Cairo","None listed",null,null],["Abdelhadi, Ahmed (avocat)","Lawyer; former professor of maritime law","16, Sh. Sirdar, Rushdy Pasha, Ramleh, Alexandria","None listed",null,null],["Abdelhadi, Ahmed, Lewa","Major-General (Lewa); former Director of Police","4, Route de Helouan, Maadi, Cairo","None listed",null,null],["Abdelhadi Aly","Counsellor at the Court","6, Sh. Yohia Tewfik, Zeitoun, Cairo","None listed",null,null],["Abdelhai Khalil","Businessman; company administrator; former deputy","Mahalla-El Kobra (no street)","None listed",null,null],["Abdelhakk, Abdelmeguid","Lawyer at the Court of Cassation; former Minister of State; former senator","30, Av. du 26 Juillet, Cairo","None listed",null,null],["Abdelhalim Montaser, Dr.","Dean, Faculty of Sciences, Ain Shams University","Sh. Ansari, Cité de Wakfs, Dokki, Cairo","None listed",null,null],["Abdelhamid Abdelrahman","Counsellor at the Court of Cassation","4, Sh. Gohainy, Giza Orman","None listed",null,null],["Abdelhamid Ahmed","Professor and chemist; former Director-General, Chemical Dept.","5, Sh. Safwat Pacha, Helmia, Zeitoun, Cairo","None listed",null,null],["Abdelhamid Fayek","Director General of Administration, Ministry of Commerce & Industry","11, Sh. Mourad, Giza","None listed",null,null],["Abdelhamid Kamel, Lewa","Major-General (Lewa)","34, Sh. Ismail Ramzy, Heliopolis, Cairo","None listed",null,null],["Abdelhamid Loutfi (avocat-gén.)","Advocate-General at the Court of Cassation","2, Sh. Kora Ibn Shoreik, Giza","None listed",null,null],["Abdelhamid Loutfi (vice-doyen)","Vice-Dean, Faculty of Girls' Studies, Ain Shams University","3, Sh. Ibn el-Nabih, Zamalek, Cairo","None listed",null,null],["Abdelhamid Sadek, Dr.","Under-Secretary of State for Public Hygiene","4, Sh. Ebn Matrouh, Zamalek, Cairo","None listed",null,null],["Abdelkader Ahmed Diasty, Dr.","Physician","10, Sh. Saray El-Gezira, Zamalek, Cairo","None listed",null,null],["Abdelkader Namani","Acting Dean, Faculty of Arts and Science, American University","184, Sh. el-Nil, Agouza, Cairo","None listed",null,null],["Abdelkhalik, Dr. Ahmed Khalil","Professor, Faculty of Medicine","6, Sh. Abdel-Khalik, Manial, Cairo","None listed",null,null],["Abdelkhalik Allam","Former Advocate-General at the Court of Cassation","33, Sh. Kasr el-Aali, Garden City, Cairo","None listed",null,null],["Abdelkhalik Motaweh","Former Director General, Surveys of Egypt","5, Sh. el-Khatib, Orman-Giza","None listed",null,null],["Abdellatif Fahmy","Secretary-General, Ministry of Public Works","11, Sh. el-Mawaheb, next to Lycée Française, Heliopolis, Cairo","None listed",null,null],["Abdellatif Hussein","Dean, Faculty of Commerce, Ain Shams University","2, Sh. Menouf, Heliopolis, Cairo","None listed",null,null],["Abdellatif Mohamed","Lawyer; former vice-president, Court of Appeal","11a, Sh. Abdelwahid El-Wakil, Héliopolis, Cairo","None listed",null,null],["Abdellatif Mohamed Sadek","Lawyer at the Court of Cassation","1, Sh. el-Gheith, Agouza, Cairo","None listed",null,null],["Abdelmagid Selim (Cheikh)","Sheikh; former Rector of Al-Azhar; former senator","76, Sh. Masr wal Soudan, Cairo","None listed",null,null],["Abdelmagid Wahby","Vice-Dean, Faculty of Veterinary Medicine","35, Sh. Ahmed Hishmat Pasha, Zamalek, Cairo","None listed",null,null],["Abdelmalek, Aziz","Jeweller","15, Sh. Emad El-Din, Cairo","None listed",null,null],["Abdelmalek, Dr. Emile","Physician (Dar Ismail Maternity)","6, Sh. Sirdar, Moustafa, Ramleh, Alexandria","None listed",null,null],["Abdelmeguid El-Tohami","Lawyer; former vice-president, Council of State","17, Sh. Fawzi el-Motei, Héliopolis, Cairo","None listed",null,null],["Abdelmessih, A.","Sub-chief of loans dept., Crédit Foncier Egyptien","47, Sh. Osman Ibn Affan, Héliopolis, Cairo","None listed",null,null],["Abdelmoneim Kawouk","Financial Controller, Misrair","17, Sh. el-Gameah, Giza, Cairo","None listed",null,null],["Abdelmoneim Saleh","Engineer","5, Sh. Ismail Mohamed, Zamalek, Cairo","None listed",null,null],["Abdelmotaal, Dr. Mohamed Zaki","Lawyer; former Minister of Finance; former senator; former Dean, Faculty of Law","Immeuble Osiris, Sh. el-Walda, Kasr Ad-Dubara, Cairo","None listed",null,null],["Abdelnabi, Kamal-el-Din Mahmoud","Ambassador; Protocol director, Ministry of Foreign Affairs","6, Sh. Salah-Eddine, Zamalek, Cairo","None listed",null,null],["Abdelnabi, Mahmoud Mohamed","Landowner","Minchaet Abdelnabi, 31 Aga; and 434 Mansourah","None listed",null,null],["Abdelnour, Maurice Fakhry","Lawyer; former deputy","16, Sh. Abdel Khalek Sarwat, Cairo","None listed",null,null],["Abdelnour, Saad Fakhry","Lawyer","23, Sh. Gabalaya, Zamalek, Cairo","None listed",null,null],["Abdelrahim Youssef, Lewa","Major-General (Lewa)","7, Sh. el-Gézira Wosta, Zamalek, Cairo","None listed",null,null],["Abdelrahman Abou El-Enein","Director, General Directorate of the Council of Ministers","11, Sh. el-Giza, Imm. Naguib Ghali, Giza","None listed",null,null],["Abdelrahman Aly, Eng.","Engineer; former Director of Direct Taxes; Director, Crédit Agricole","2, Sh. El-Saraya El-Kobra, Garden-City, Cairo","None listed",null,null],["Abdelrahman Hassanein Sultan","Engineer; Director-General, Cairo Electricity Administration","Imm. Seoudiyine, Sh. El-Nil, Cairo","None listed",null,null],["Abdelrahman Kamel","Manager, Engineering & Operations, Mobil Oil Egypt","20, Sh. Mahmoud Sedki el-Mouhandis, Agouza, Cairo","None listed",null,null],["Abdelrahman Reda","Former senator; former counsellor","27, Sh. Cheikh Hassouna, Pont-de-Koubbeh, Cairo","None listed",null,null],["Abdelrahman Tag, Sh. (Dr.)","Rector, Al-Azhar University","11, Sh. el-Waly, de Sh. Malek Seoud, Héliopolis, Cairo","None listed",null,null],["Abdelraouf Alamy","Managing Director, Menzaleh Canal & Navigation Co.","Cairo (no street)","None listed",null,null],["Abdelrazik Abdelrazik, Dr.","Physician (Dr.)","36, Sh. Wingate, Bulkeley, Ramleh, Alexandria","None listed",null,null],["Abdelrazik, Ahmed Galaleddin","Ambassador, Ministry of Foreign Affairs","7, Sh. Gezira el-Wasta, Zamalek, Cairo","None listed",null,null],["Abdelrazik, Aly","Former Minister of Wakfs; former senator; lawyer","13, Sh. Adi, Dokki, Cairo","None listed",null,null],["Abdelrazik, Mahmoud Mohamed","Vice-president, Court of Appeal of Tanta","111, Sh. Toman Bey, Zeitoun, Cairo","None listed",null,null],["Abdelrazik, Mohamed Abdellatif","Master of ceremonies, Presidency of the UAR","10, Sh. Salsoul, Garden-City, Cairo","None listed",null,null],["Abdelsalam El-Guindi, Dr. Mohamed","Physician","6, Sh. El-Bustan, Cairo","None listed",null,null],["Abdelsalam Fahmy Gomaa","Landowner; former president, Chamber of Deputies; former Minister of Agriculture","Tanta (no street)","None listed",null,null],["Abdelsalam Zohni, Dr.","Lawyer; former counsellor, Mixed Court of Appeal","Near Sidi-Kamel mosque, Mandara, Ramleh, Alexandria","None listed",null,null],["Abdelshafi Abdelmotaal","Former Minister of Finance; Director of Confiscated Property","5, Sh. de Martino, Heliopolis, Cairo","None listed",null,null],["Abdelwahab Fahmy","Former counsellor, Court of Appeal","10, Sh. Amer, Giza","None listed",null,null],["Abdelwahab Kamel","Former Dean, Faculty of Engineering","10, Sh. Refaa Bey, Heliopolis, Cairo","None listed",null,null],["Abdin, Mohieddin","Under-Secretary of State, Ministry of Commerce","8, Sh. el-Nabatat, Garden-City, Cairo","None listed",null,null],["Abdou Moharrem","Former vice-president, Council of State","27, Sh. Abdelazim Rashed, Dokki, Cairo","None listed",null,null],["Barcilon, Jack A.","Industrialist; president/managing director, Anglo-American Nile Co.","25, Avenue Horreya, Alexandria","None listed",null,null],["Barcilon, Robert A.","General Manager, Anglo-American Nile Co.","Continental-Savoy Hotel, Cairo","None listed",null,null],["Barki, Edouard","Company administrator; law graduate","1, Sh. Jessop, Moustapha, Ramleh, Alexandria","None listed",null,null],["Barkouki, Ahmed Aziz El-","Merchant","66, Sh. Khalifa el-Mamoun, Heliopolis, Cairo","None listed",null,null],["Barnoti, Labib Nasri","Lawyer","33, Sh. Kasr-el-Aali, Garden-City, Cairo","None listed",null,null],["Barrada, Ahmed (rentier)","Rentier","6, Avenue Giza, Cairo","None listed",null,null],["Barrada, Ahmed Nagib","Lawyer; former senator","7, Midan Misscha, Giza","None listed",null,null],["Barrada, Dr. Hassan","Oculist","Hospital de Bienfaisance Musulmane, Agouza, Cairo","None listed",null,null],["Barrada, Dr. Mohamed Alaeddin","Oculist","4, Sh. Gezira el-Wosta, Zamalek, Cairo","None listed",null,null],["Barrada, Dr. Mohamed Kamel","Skin physician, Ministry of Education","4, Sh. el-Gezira el-Wosta, Zamalek, Cairo","None listed",null,null],["Barrada, Dr. Youssef","Professor, Faculty of Medicine","74, Sh. Khalifa el-Maamoun, Manchiet el-Bakri, Cairo","None listed",null,null],["Barsoum, Wahba","Rentier","17, Sh. Allemann, Rushdy-Pacha, Ramleh, Alexandria","None listed",null,null],["Barzankian, Tacvor","Industrialist","29, Sh. el-Gezira el-Wosta, Zamalek, Cairo","None listed",null,null],["Economou, Georges D.","Stock-exchange broker; company administrator","11, Sh. Canope, Camp-de-César, Ramleh, Alexandria","None listed",null,null],["Edrei, Auguste","Cotton industrialist","Sh. Boulari, quartier Toriel, Mansourah","None listed",null,null],["Edwardsen, Leif","First Secretary, Norwegian Embassy","10, Sh. Saraya el Gezira, Zamalek, Cairo","None listed",null,null],["Effat, Mohamed","Vice-president, Council of State; former judge","11, Sh. Mahmoud Sidky, Agouza, Cairo","None listed",null,null],["Ehman, Frank W.","Agricultural Attaché, American Embassy","20, Road 22, Maadi, Cairo","None listed",null,null],["El-Abbadi, Abdelhamid","Dean, Faculty of Arts","37, Sh. Sarhank, Laurens, Ramleh, Alexandria","None listed",null,null],["El-Abd, Gamal","Chartered Accountant","Dahabia, 97, Sh. El-Nil, Giza","None listed",null,null],["El-Abd, Mohamed Hassan","Contractor; former deputy; landowner","14, Sh. Wali El-Ahd, Koubbeh-Gardens, Cairo","None listed",null,null],["El-Akkad, Abbas Mahmoud","Man of letters; poet; former senator","13, Sh. Sultan Sélim, Héliopolis, Cairo","None listed",null,null],["El-Akkad, Ahmed Fathy","Former Minister Plenipotentiary","34, Sh. Assiut, Héliopolis, Cairo","None listed",null,null],["El-Aroussy, Hassan Galal","Lawyer; Adviser, Middle East, Franklin Publications","6, Sh. el Sheikh el Marsafy, Zamalek, Cairo","None listed",null,null],["El-Asfahany, Hussein","Under Secretary for Social Affairs","Cairo (no street)","None listed",null,null],["El-Azem, Hakki","Former President of the Council of Ministers, Syria; landowner","4, Midan Gamaleddin Abou el-Mahasen, Garden City, Cairo","None listed",null,null],["El-Badaoui, Wahba","Councillor of State","4, Sh. Ahmed Hishmat, Zamalek, Cairo","None listed",null,null],["El-Badraoui, Mahmoud Mohamed","Landowner","1, Sh. el-Girgawi, Giza","None listed",null,null],["El-Bagoury, Lewa Mahmoud Hassan","Major-General (Lewa); Under Secretary of State, Ministry of the Interior","Cairo (no street)","None listed",null,null],["El-Bakouri, Sheikh Ahmed Hassan","Egyptian Minister of Wakfs","46, Sh. Lazoghly, Helwan","None listed",null,null],["El-Bakri, Elsayed Ahmed Mourad","Landowner","7, Sh. Mgr. Sogaro, Zamalek, Cairo","None listed",null,null],["El-Balkini, Hamed Mahmoud","Professor, Faculty of Agriculture","17, Sh. Amin Sami, Mounira, Cairo","None listed",null,null],["El-Banna, Dr. Abdelmoneim","Director-General of Financial and Economic Questions, Ministry of the Treasury","Cairo (no street)","None listed",null,null],["El-Banna, Mohamed Lutfi","Director-General of the Budget, Ministry of the Interior","9, Sh. El-Metro, Heliopolis, Cairo","None listed",null,null],["El-Bialy, Mohamed (Miralai)","Colonel; Mudir of Giza Province","15, Sh. Ghernata, Heliopolis, Cairo","None listed",null,null],["El-Bishry, Mohamed Hamdi Abdallah","Counsellor, Council of State","Cairo (no street)","None listed",null,null],["El-Bourainy, Fathallah","Lawyer; former deputy","7, Sh. Baindeky, Bulkeley, Ramleh, Alexandria","None listed",null,null],["El-Chafei, Dr. Aly","Director-General, Income Taxes Administration","Sh. Youssef Wahbi, opposite Studio Nahas, Giza","None listed",null,null],["El-Chafei, Mahmoud Mohamed","Inspector, Ministry of the Interior","11, Sh. Gharnata, Heliopolis, Cairo","None listed",null,null],["El-Chakankiry, Abdelazim","President of the Court of Appeal","15, Sh. Nubar Pacha, Cairo","None listed",null,null],["Kamel, Youssef Saleh","Lawyer; former senator; former bâtonnier","Imm. Saoudiyin, Agouza, Cairo","None listed",null,null],["Kampouris, André","Cotton exporter","28, Avenue Sidi-Gaber, Cléopâtre-les-Bains, Ramleh, Alexandria","None listed",null,null],["Kandil, Abdel Hamid","Manager for Egypt, British Tabulating Machine Co.","3, Sh. Ahmed Moukhtar Hegazi, Rodah, Cairo","N.S.C.",null,null],["Kangas, Steve A.","Secretary, Club Mohamed Aly","Club Mohamed Aly, 1 Ave. Horreya, Alexandria","None listed",null,null],["Kantak, V.Y.","Dean, Faculty of Arts, Maharaja Sayajirao University","Adhyapak Nivas, Pratapganj, Baroda-2","None listed",null,null],["Karam, George Tewfick","President and administrator-delegate, Commercial & Estates Co. of Egypt","438, Avenue El-Horreya, Rushdy Mansions, Imm. Heykal, Rushdy, RamlMeh.A,","A.,l eAx.San.Cd.r,i aY.C.E., C.Sy., A.C.E., C.E.C.P., R.A.C. Assoc. England",null,null],["Karam, Dr. Samaan","Professor, Faculty of Medicine","14, Sh. el-Saray-el-Kobra, Garden-City, Cairo","None listed",null,null],["Kassem, Dr. Abdelhamid","Physician; former Director General of Quarantine","13, Rue Adrien Bey, Saba, Ramleh, Alexandria","None listed",null,null],["Kassem Mourad","Merchant","Imm. Lebon, 19, Sh. el-Gabalaya, Zamalek, Cairo","None listed",null,null],["Kattini, Elie M.","Industrialist","14, Sh. Saray el Kobra, Garden-City, Cairo","None listed",null,null],["Kattini, Georges","Industrialist","10, Rue Sidi Metwalli, Alexandria","None listed",null,null],["Katz, Dr. Fritz","Surgeon-in-chief, Israelite Hospital, Alexandria","2, Avenue Horreya, Alexandria","M.A., A.S.C., A.C.E., C.E.C.P., T.C.E., New S.C.",null,null],["Khalifa, Ahmad","Manager, Arab Bank Ltd., Cairo","5, Sh. Al-Hukama, Manchiet el-Bakri, Cairo","None listed",null,null],["Khalifah, Ahmed Moursi","Cotton merchant and proprietor","115, Rue Palais No. 3, Alexandria","None listed",null,null],["Khalifah, Dr. Hosni","Manager, Middle East News Agency","43, Sh. Ramses, Cairo","None listed",null,null],["Khalil, Abdelmoneim Mohamed","Landowner; former MP","Mehalla-Kobra (no street)","None listed",null,null],["Khalil, Abdelmoneim Moustapha","Landowner; former MP","17, Sh. Maahad el-Swisry, Zamalek, Cairo","None listed",null,null],["Khalil, Fahmy","Director, Comptoir pour la Vente des Filés Egyptiens","10, Sh. Sésostris, Héliopolis, Cairo","None listed",null,null],["Khalil, Kazam","Lawyer; former Minister of P.T.T.","Rue Fouad 1er, Beirut","None listed",null,null],["Khalil, Khalil Chahine","Director of agencies, Soc. Egyptienne des Pétroles","6, Sh. Scott Moncrief, Imm. Al-Chams, Zamalek, Cairo","None listed",null,null],["Khalil, Dr. Osman","Dean, Faculty of Law, Ain Shams University; lawyer","12, Sh. Youssef el-Guindi, Bab el-Louk, Cairo","None listed",null,null],["Khamis, Aly Shoukri","Municipal councillor; industrialist; company administrator","71, Rue Nébi Daniel, Alexandria; and Rue No. 13, Sidi Bishr, Ramleh","None listed",null,null],["Khan, Hamid Hassan","Secretary General, Pakistan Assoc. of Egypt","P.O. Box 678, Cairo","None listed",null,null],["Khattab, Mohamed","Director of Companies; former senator","2, Sh. el-Tolombat, Garden-City, Cairo","None listed",null,null],["Khayatt, Albert","Landowner; former deputy","14, Sh. Allenby, Moustapha-Pacha, Ramleh, Alexandria; and Assiut","M.A., A.S.C., C.S.P., H.S.C., A.C.E.",null,null],["Khayatt, Mme Vve Amin","Rentier","621, Av. Horreya, Ramleh, Alexandria","G.S.C.",null,null],["Khayatt, Maurice","Lawyer","11, Sh. Ibn Zanki, Zamalek, Cairo","A.C.E.",null,null],["Khayatt, Negib","Rentier","8, Avenue Horreya, Alexandria","None listed",null,null],["Khayatt, Robert H.","Rentier; company administrator","\"Yeldiz\", 4, Sh. Ibn Nabata, Zamalek, Cairo","M.A., G.S.C., A.S.C., A.C.E., T.C.E.",null,null],["Khayatt, Mme Vve Shoukry Amin","Rentier","3, Midan el-Adel, Zamalek, Cairo; also Assiut","None listed",null,null],["Labib Elsayed, Prof.","Professor, Faculty of Engineering","3, Sh. Mokhtar, Roda, Cairo","None listed",null,null],["Labib Ghobrial, Dr.","Physician","19, Sh. Rushdy, Héliopolis, Cairo","None listed",null,null],["Labib Michriki Bishai","Former vice-president, Court of Appeal","20, Sh. Rachid, Héliopolis, Cairo","None listed",null,null],["Lackany, Sanny","Director of Companies","25, Sh. Mohd. Mazhar, Zamalek, Cairo","R.C. of Heliopolis",null,null],["Lagas, Cevdet","Press Counsellor, Turkish Embassy","9, Sh. Maahad el Swisry, Zamalek, Cairo","None listed",null,null],["Lagnado, Joseph S.","Factory representative; company administrator","11, Sh. el-Saleh-Ayoub, Zamalek, Cairo","A.C.E., T.T.C.",null,null],["Lagonico, Theodore","Not stated","7, Rue Corinthe, Alexandria; summer: Lausanne, Switzerland","M.A. (Caire et Alex.), Y.C.E., A.C.E.",null,null],["Lagoudakis, Jean P.","Industrialist","67, Sh. Rassafa, Moharrem Bey, Alexandria","None listed",null,null],["Lagoudakis, Phedon","Industrialist","67, Sh. Rassafa, Alexandria","None listed",null,null],["Lakah, Henry","Former lawyer; doctor of law","19, Sh. Allam el-Dine, Cléopâtra, Ramleh, Alexandria","A.S.C.",null,null],["Lambiotte, O. Ellsworth","Vice-president and administrator-delegate, Banque Belge et Internationale en Egypte","10, Rue Pasteur, Rond-Point, Alexandria","M.A. (Caire et Alex.), G.S.C., A.S.C., Y.C.E., C.Sy., A.C.E., C.E.C.P.",null,null],["Lambros, Dimitri","Ambassador of Greece to the UAR","16, Rue Ibn Zanki, Zamalek, Cairo","None listed",null,null],["Laniado, Cesar J.","Merchant","25, Sh. Hassan Sabry, Zamalek, Cairo","None listed",null,null],["Lascaratos, Constantin Gerassimos Typaldos","Branch Manager, Cory Bros. & Co. Ltd.","Avenue Helene, Port-Tewfik","C.I.C.S., R.C. of Port-Tewfik",null,null],["Maccas, Antoine","Microbiologist-chemist","19, Sh. Adly Pacha, Cairo","C.H.",null,null],["Macchia, Enrico","Commercial Counsellor, Italian Embassy","9, Sh. Maahad el Swisry, Zamalek, Cairo","None listed",null,null],["Macdonald, Rt. Hon. Malcolm","High Commissioner for the U.K. in India","U.K. High Commission, 6 Tees January Marg, New Delhi","None listed",null,null],["Machbitz, Salomon H.","Industrialist; administrator-manager, National Rubber Industries","19, Sh. Souk el-Tewfikieh, Cairo","None listed",null,null],["MacMahon, G.J.","Economic Adviser to the U.K. High Commissioner in India","U.K. High Commission, 6 Tees January Marg, New Delhi","None listed",null,null],["Madkour, Dr. Ibrahim Bayoumi","Member, Academy of Arabic Language; former minister; senator","3, Sh. el-Nil, Giza","M.A., G.S.C.",null,null],["Madras, Suleiman","Manager, Iraq Petroleum Co.","Rue el-Rodah, Damascus","None listed",null,null],["Madwar, Dr. Mohamed Reda","Former Director of the Observatory; Professor of Astronomy","Hariri's Bldg., Giza Avenue, Giza","None listed",null,null],["Magar, Fawzi","Industrialist; automobile agent","6, Sh. Salah el-Din, Zamalek, Cairo; also 10, Sh. el-Gabalaya","None listed",null,null],["Magar, Mounir","Automobile agent; company administrator","65, Av. Horreya, Alexandria","M.A., A.C.E.",null,null],["Magdi, Dr. Ibrahim","Professor of Gynaecology and Obstetrics","Sh. Boulos Hanna, Dokki, Cairo","A.C.E., G.S.C.",null,null],["Maggiar, Alfred J.","Director of Companies","34, Sh. Mohamed Mazhar, Zamalek, Cairo","G.S.C., M.S.C., T.C.E., M.Y.C.",null,null],["Maggiar, Max","Assistant Sales Manager, Mobil Oil Egypt","14, Sh. Gamaleddin Abou el-Mahassen, Garden City, Cairo","None listed",null,null],["Maggiar, Wilfrid J.","Director, Al-Chark Advertising","34, Sh. Bahgat Pacha Aly, Imm. Nimetallah, Zamalek, Cairo","G.S.C., M.S.C., T.C.E.",null,null],["Mahboub, Ahmed Hamdi","Director of Companies; former Counsellor","Sh. el-Mehatta, Koubbeh-les-Bains, Cairo","None listed",null,null],["Mahboub, Mahmoud Sabri","Civil engineer; Director of Companies; former Under Secretary for Communications","64, Sh. Hamamat el-Koubbeh, Cairo","None listed",null,null],["Maher, Dr. Aly","Former Prime Minister; former senator; administrator, Crédit Foncier Egyptien","Dahabia, Sh. El-Gabalaya, Zamalek, Cairo; and 2 Sh. El-Tahawiya, GizaM;","s.Aum., mGe.Sr:. CE.z, bAe.Ch,. EK.a, sCr .EEl.-CA.kPh.dar, near Alexandria",null,null],["Maher, Dr. Mahmoud","Managing Director, National Electro-Medical & Chemical Co.; former Director General, Medico-Legal Dept.","5, Sh. Haroun, Giza","A.C.E.",null,null],["Maher, Mahmoud","Managing director, Soc. Segeci","1, Sh. Kamel Mohamed, Zamalek, Cairo","None listed",null,null],["Maher, Mahmoud S.","Consulting engineer","28, Sh. Gabalaya, Zamalek, Cairo","None listed",null,null],["Maher, Mustafa","Director of Companies; former Under Secretary for Commerce and Industry","1, Sh. el-Kamel Mohamed, Zamalek, Cairo; summer: 423 Route de l'ArmGée.S,",".LCa.urens, Ramleh",null,null],["Mahfouz, Dr. Abdelhalim","Physician; Director of Companies","6, Sh. Okba, Orman, Giza","None listed",null,null],["Mahfouz Ghanem","Lecturer, Faculty of Agriculture","22, Sh. Giza, Giza","None listed",null,null],["Mahfouz, Georges E.","Civil engineer","26, Sh. Yehia Pacha Ibrahim, Zamalek, Cairo","None listed",null,null],["Mahfouz, Dr. Naguib","Obstetrician; Hon. Professor of Obstetrics","2, Midan Saray-el-Kobra, Garden-City, Cairo","None listed",null,null],["Mahmoud Abdallah","Director General, Egyptian Bonded Warehouses","62, Sh. Ismailia, Moustafa, Ramleh, Alexandria","None listed",null,null],["Mahmoud Abdel Baki El-Koshairy, Dr.","Consulting engineer; Secretary General, Egyptian Electricity Commission","22, Sh. Ibn Zanki, Zamalek, Cairo","None listed",null,null],["Mahmoud Abdelhamid Atta, Dr.","Professor of Ophthalmology","33, Sh. Kasr el-Aaly, Garden-City, Cairo","None listed",null,null],["Mahmoud Abdelkhalek","Manager, Public Relations Dept., Mobil Oil Egypt","22, Road 5, Maadi, Cairo","None listed",null,null],["Mahmoud Abdel Latif","Director, National Insurance Co. of Egypt","P.O. Box 446, Alexandria","None listed",null,null],["Mahmoud Abdelrazik","Vice-president, Court of Appeal","18, Sh. Hussein Kamel, Heluan","None listed",null,null],["Mahmoud El-Guindi","Director-general, Hôtel des Monnaies","Cairo (no street)","None listed",null,null],["Mahmoud Fahmy (Fellah Dept.)","Director-General, Fellah Dept., Ministry of Social Affairs","7, Sh. Kalaat el Roda, Cairo","None listed",null,null],["Mahmoud Fahmy (Société Coopérative des Pétroles)","General Manager, Société Coopérative des Pétroles","23, Sh. el-Gabalaya, Zamalek, Cairo","None listed",null,null],["Mahmoud Fahmy (former Under Secretary)","Former Under Secretary for Communications; former senator","17, Sh. Maahad el-Swisry, Zamalek, Cairo","None listed",null,null],["Mahmoud Fahmy Aly, Lewa","Major-General (Lewa)","54, Sh. Baron Empain, Heliopolis, Cairo","A.C.E.",null,null],["Mahmoud Fahmy Youssef","Former president, Court of Appeal","70, Sh. Helouan, Mounira, Cairo","Club des Magistrats",null,null],["Mahmoud Fouad","Former counsellor, Court of Cassation; former senator","7, Sh. Yehia Pacha Ibrahim, Zamalek, Cairo","None listed",null,null],["Mahmoud Hamdi Taher, Lewa","Major-General (Lewa); Director of Companies","15, Sh. Wallie-El Ahd, Abbassia, Cairo","None listed",null,null],["Mahmoud Hassan","Former Egyptian Ambassador to Washington; company administrator","18, Sh. Saray-el-Gezira, Zamalek, Cairo; summer: Rue Enfance HeureusMe.,A","S.,i dGi-.BSi.sCh.r,, AR.aCm.Ele.,h A.S.C., Y.C.E.",null,null],["Mahmoud Ibrahim Ismail","Counsellor, Court of Cassation","48, Sh. Iran, Terrain Agha-Khan, Dokki, Cairo","None listed",null,null],["Mahmoud Ismail, Dr.","Professor of Obstetrics","5, Sh. Sayalet el-Roda, Manial, Cairo","None listed",null,null],["Mahmoud Kamel","Lawyer at the Court of Cassation; man of letters","7, Sh. Kasr el-Aaly, Garden-City, Cairo","None listed",null,null],["Mahmoud Kamel Aly, Dr.","Gynaecologist-in-chief, Hôpital Fouad I","3, Sh. Belharz, Rond-Point, Alexandria","None listed",null,null],["Mahmoud Loutfi","President and administrator-delegate, Soc. des Sucreries et de la Distillerie d'Egypte","12, Sh. Talaat Harb, Cairo (business address)","None listed",null,null],["Mahmoud Mansour","Lawyer; former Prosecutor General; landowner","10, Sh. el-Diwan, Garden-City, Cairo; and 43 Sh. Hamed Gouda, Maadi","C.S.P., Club des Magistrats",null,null],["Mahmoud Mohamed Mahmoud","Lawyer; former minister; former president, Court of Accounts; former deputy","8, Sh. Salaheddin, Zamalek, Cairo","M.A., G.S.C., A.C.E.",null,null],["Mahmoud Mohamed Megahed","Counsellor, Court of Appeal","29, Sh. Manchiet el-Bakri, Heliopolis, Cairo","None listed",null,null],["Mahmoud Mohamed Riad, Dr.","Director-General, Telecommunications Organisation","Sh. Ramses, Cairo (business address)","None listed",null,null],["Mahmoud Naguib Aboulel","Professor, Faculty of Arts","19, Sh. Okacha, Dokki, Cairo","None listed",null,null],["Mahmoud Omar, Dr.","Professor, Faculty of Engineering","24, Sh. Moh. Said, Cairo","None listed",null,null],["Mahmoud Riad El-Kei","Merchant; former MP","Kafr-El-Zayat (no street)","None listed",null,null],["Mahmoud Sabry Youssef","Vice-president, Court of Appeal","11, Sh. Yashbak, Abbassia, Cairo","None listed",null,null],["Mahmoud Said, Lewa","Major-General (Lewa); former Inspector General of Police","8, Sh. el-Ishak, Manchiet-el-Bakri, Cairo","None listed",null,null],["Mahmoud Samy","Director, Alexandria Cotton Trading Co.; former vice-president, Court of Appeal","139, Sh. Masr wal-Soudan, Koubbeh Gardens, Cairo","None listed",null,null],["Mahmoud Selim","Counsellor, Court of Appeal","Cairo (no street)","None listed",null,null],["Mahmoud Sobhy, Lewa","Major-General (Lewa)","26, Sh. Ramsès, Héliopolis, Cairo","None listed",null,null],["Mahmoud Soliman, Dr.","Physician","10, Sh. el-Salamlek, Garden-City, Cairo","None listed",null,null],["Mahmoud Talaat, Dr.","Managing Director, Misr Concrete Development Co.","35, Sh. Ahmed Hishmat, Zamalek, Cairo","None listed",null,null],["Mahmoud Tewfik","Vice-president, Court of Appeal","24, Sh. Mohamed Pacha Said, Cairo","None listed",null,null],["Mahmoud Tolba, Dr.","Professor, Faculty of Engineering","7, Sh. Ibn Marwan, Orman-Giza","None listed",null,null],["Mahmoud Wasfi","Engineer; Deputy Under Secretary for Municipal and Villages Affairs","8, Sh. Marahek Ben Amer, corner Sh. el-Giza, Giza","None listed",null,null],["Mahmoud Youssef","Rentier","12, Sh. Rifâa, Giza","None listed",null,null],["Mahmoud Zaky Ibrahim","Director General, State Audit","8, Sh. Amer, Giza","None listed",null,null],["Mahon, Robert G.","American Consul","Alexandria (no street)","None listed",null,null],["Mahran, Abdelaziz","Director of Companies","41, Sh. Wadih-Bashour, Domaine de Sloui, Ramleh, Alexandria","None listed",null,null],["Maila, George","Branch Manager, Arab Bank Ltd.","Port Said (no street)","None listed",null,null],["Mainzer, Dr. Fritz","Professor; cardiologist","63, Av. Horreya, Alexandria","A.S.C., Y.C.E.",null,null],["Majithia, S.S.","Indian Deputy Minister of Defence","9, Tin Murti Marg, New Delhi","None listed",null,null],["Makar, Dr. Naguib","Surgeon; former Professor of Surgery and Urology","12, Sh. Hassan Sabri, Zamalek, Cairo","G.S.C.",null,null],["Makhlouf, Mahmoud Hassanein","Attorney; Legal Adviser, Sahara Petroleum Co.; former prosecutor","3, Sh. El-Aziz Osman, Zamalek, Cairo","G.S.C., N.S.C., C.E.C.P.",null,null],["Makram Ebeid","Former Minister of Finance; lawyer; former bâtonnier; former deputy","Sh. el-Toubgia, Manchiet el-Bakri, Cairo; summer: Route de l'Armée,","SidMi-B.Ais.h, rG, .RSa.Cm.l,e Hh.S.C., N.S.C.",null,null],["Makram Ebeid, Fikri","Lawyer at the Court of Cassation","8, Sh. El-Assiouty, Heliopolis, Cairo","A.C.E.",null,null],["Makram Ebeid, Hilmi","Vice-president, Court of Appeal","5, Sh. Ibrahim Naguib, Kasr ad-Doubara, Cairo","G.S.C.",null,null],["Maksud, Henry","Lawyer; company administrator","2, Avenue Horreya, Alexandria","M.A., A.C.E., Y.C.E.",null,null],["Maksud, Rafik","Lawyer; company administrator","11, Sh. Domiat, Héliopolis, Cairo","None listed",null,null],["Maksud, René A.","Commercial director, Delta Trading Co.; company administrator","9, Rue Maksud, Smouha-City, Alexandria","M.A., A.S.C., A.C.E., Y.C.E.",null,null],["Malache, Dr. Mohd. Kamel Amine","Lawyer","2, Sh. Malek el-Afdal, Zamalek, Cairo","None listed",null,null],["Malati, Wadie","Engineer; contractor","11, Sh. Giza, Giza","None listed",null,null],["Malek, Farer","General Controller, Bank of Alexandria","7, Rue Abdelhamid el-Dib, Sarwat, Ramleh, Alexandria","None listed",null,null],["Nacamuli, Emmanuel","Lawyer","84, Av. Horreya, Alexandria","A.S.C.",null,null],["Nacamuli, George","Company administrator","72, Sh. Lavison, Bulkeley, Ramleh, Alexandria","A.S.C., A.C.E.",null,null],["Nacamuli, Dr. Marc","Physician-surgeon","14, Rue des Pharaons, Alexandria","None listed",null,null],["Naccache, Joseph","Traffic director, Khedivial Mail Line","\"Les Mimosas\", Smouha City, Ramleh, Alexandria","None listed",null,null],["Nachat, Ahmed","Former counsellor, Court of Cassation","Sh. Nachat, Route des Pyramides, Giza","None listed",null,null],["Nachat, Dr. Hassan","Industrialist; former ambassador; president, Soc. Nationale du Papier","14, Sh. El-Gezira, Zamalek, Cairo; summer: Domaine de Teyba, AlexandMria.A.,","C.E.C.P., C.S.P.",null,null],["Nadel, Dr. Maurice","Chemist; Director General, Egyptian Chemical & Drug Industry Ltd.","39, Sh. Kasr-el-Nil, Cairo","None listed",null,null],["Nader, Gabriel Saliba","Exporter","63, Av. Horreya, Alexandria","None listed",null,null],["Nader, Michel S.","Exporter","56, Boul. Sultan Hussein, Alexandria","A.S.C., New S.C.",null,null],["Nadim, Ahmed","General Manager, Engineering & Trading Enterprises S.A.E.","39, Sh. Kasr El-Nil, Cairo (business address)","None listed",null,null],["Nadler, Henri","Industrialist","77, Boul. Sultan Hussein, Alexandria","None listed",null,null],["Nadler, Salomon","Industrialist","9, Sh. Tigrane, Sporting, Ramleh, Alexandria","None listed",null,null],["Nadouri, Mohamed Mourad","Vice-president, Court of Appeal of Mansourah","Sh. Alayi, Laurens, Ramleh, Alexandria","None listed",null,null],["Nageh, Thomas","Architect; director, Soc. des Entreprises M. Cockinos","34, Sh. Choubrah, Cairo","None listed",null,null],["Naggar, Gaston","Exchange agent","5, Rue Rolo, Alexandria","None listed",null,null],["Naggar, Jacques B.","President and administrator-delegate, Banque Suarès","59, Sh. Borchgrevink, Saba-Pacha, Alexandria","M.A., A.S.C., A.C.E., New S.C.",null,null],["Naggar, Joe M.","Exchange agent","2, Sh. Kamel Mohamed, Zamalek, Cairo","None listed",null,null],["Naggar, Michel Afifi","Electrical engineer; founder, Banque de l'Union Commerciale","6, Rue Hafez el-Sayed, Glymenopoulo, Ramleh, Alexandria","A.S.C., C.Sy.",null,null],["Naggar, Moise Z.","Exchange agent","23, Sh. Gamaleddin Abou el-Mahasen, Garden-City, Cairo","A.C.E., T.C.E.",null,null],["Naggar, Raymond","Exchange agent","5, Rue Koch, Rond Point, Alexandria","None listed",null,null],["Naggar, Zaki","Exchange agent","23, Sh. Gamaleddin Abou el-Mahasen, Garden-City, Cairo","G.S.C., A.C.E.",null,null],["Naggiar, Dante","Founder, Banque Belge et Internationale en Egypte","\"Rita\", Av. Pax, Embabeh, Cairo","None listed",null,null],["Naggiar, Jacques S.","Lawyer","22, Sh. Ibn Zanki, Zamalek, Cairo","None listed",null,null],["Naghi, Dr. Ibrahim Hanafi","Director General of Social Hygiene","43, Sh. Cherif Pacha, Cairo","None listed",null,null],["Nagib El-Mandarawi","Lawyer","5, Sh. el-Kahira, Héliopolis, Cairo","None listed",null,null],["Nagib, Ibrahim","Consultant engineer; former Minister of Works","27, Sh. Kassem Amin, Koubbeh-Gardens, Cairo","None listed",null,null],["Nagib, Mikhail Bichara","Landowner; former MP","19, Sh. el-Mafaza, Heliopolis, Cairo","None listed",null,null],["Naguib, Abdallah","Landowner","1, Sh. Riad, Giza","None listed",null,null],["Naguib, Hosni","Technical counsellor, Soc. Misr pour le Théâtre et le Cinéma; former Director General, State Broadcasting","Palais, Route des Pyramides, Cairo","M.A., A.C.E., C.S.P.",null,null],["Naguib, Iskandar Azmi","Lawyer; former diplomat; former Director General, Scribe Egyptien S.A.E.","28, Sh. Hassan Sabry, Zamalek, Cairo; summer: 433 Ave. Horreya, RushGd.iS,","R.Ca.mleh",null,null],["Naguib, Saad","Counsellor at the Court","64, Sh. Ahmed Yehia, Zizinia, Ramleh, Alexandria","None listed",null,null],["Naguib, Tadros Awad, Dr.","Chemist; industrialist","7, Sh. Gezira El-Wasta, Zamalek, Cairo","None listed",null,null],["Nahas, Ahmed Raafat El-","Director General of Investigations, Ministry of the Interior","4, Sh. Maarouf, Cairo","None listed",null,null],["Nahas, Dr. Albert","Dentist","13, Sh. Rushdy, Ramleh, Alexandria","M.A., A.S.C.",null,null],["Nahas, Antoine Selim","Architect","19, Sh. Kasr el-Nil, Cairo","A.C.E., C.E.C.P.",null,null],["Nahas, Charles","Film producer","Imm. Diab, Sh. Khalil Agha, Garden-City, Cairo","None listed",null,null],["Nahas, Gabriel N.","Film producer","1, Sh. Nabatat, Garden City, Cairo","None listed",null,null],["Nahas, Ismet","Sales Manager, Egypt, Middle East Airlines","16, Sh. Saleh Ayoub, Zamalek, Cairo","G.S.C.",null,null],["Nahas, Joseph (Ascar Nahas)","Man of letters; author and poet","5, Sh. el-Bergas, Garden-City, Cairo","G.S.C., R.C. of Cairo, Cercle Interallié (Paris)",null,null],["Nahas, Michel","Industrialist","15, Sh. Nabatat, Garden-City, Cairo","None listed",null,null],["Nahas, Nadim","Sub-director, newspaper \"Al-Ahram\"","12, Sh. Darious, Héliopolis, Cairo","H.S.C.",null,null],["Nahas, Nicolas","Not stated","5, Sh. Willcocks, Zamalek, Cairo","G.S.C., C.O., C.Sy.",null,null],["Nahas, Robert Selim","Merchant","27, Sh. Abdelrehim Sabry, Dokki, Cairo","None listed",null,null],["Nahas, Dr. Selim L.","Physician","14, Sh. Rushdy, Ramleh, Alexandria","A.S.C., Y.C.E.",null,null],["Nahman, Armand V.","Merchant; company administrator","37, Rue des Abbassides, Alexandria","M.A., A.S.C., Y.C.E., A.R.C., New S.C.",null,null],["Nahman, Gaston","Director, Cicurel & Co.","179, Sh. Ambroise Ralli, Sporting, Ramleh, Alexandria","A.S.C., A.B.C.",null,null],["Nahman, Jean","Merchant","37, Rue des Abbassides, Alexandria","None listed",null,null],["Nahman, Raphael","Architect","63, Sh. El-Tayar Ahmed Saoud, Bulkeley, Ramleh, Alexandria","M.A., A.S.C., Y.C.E., R.C. of Alex.",null,null],["Nahmias, Charles","Merchant","42, Sh. Mohamed Farid, Bulkeley, Ramleh, Alexandria","None listed",null,null],["Nahoum Eff., S.Em. Haim","Grand Rabbi of Egypt; former senator","2, Sh. Ahmed Ragheb, Garden-City, Cairo","None listed",null,null],["Naief, Emad","Industrialist","Sh. Farouk, Tanta","None listed",null,null],["Najar, André","Merchant","59, Road 13, Maadi, Cairo","A.C.E., G.S.C., T.T.C., M.S.C., A.S.C.",null,null],["Nakhla El Motei, Mme Vve","Rentier","4, Sh. Nubar Pacha, Héliopolis, Cairo","None listed",null,null],["Namazi, Mohamed Aly","Former Minister of Justice; company administrator","5, Sh. Ibrahim Pacha Naguib, Garden-City, Cairo","M.A., C.S.P.",null,null],["Na Pombejra, Vivadh","First Secretary, Thai Embassy","23, Sh. Gamal el-Din Abu el-Mahasin, Garden City, Cairo","G.S.C., Egyptian Cultural Union",null,null],["Nariman, Fali Rustom","District Manager, Egypt, Air-India International","9, Sh. Maahad el-Swisry, Zamalek, Cairo","G.S.C., Cricket Club of India, Bombay",null,null],["Nashat, Mohammad Sadegh","Cultural counsellor, Iranian Embassy","4, Sh. Scott Moncrief, Zamalek, Cairo","None listed",null,null],["Nashid, Abdelshahid","Accountant and auditor; member, Egyptian Society of Accountants","Isis Bldg., Kasr el-Dubara, Cairo","None listed",null,null],["Nasr, Ernest A.","Proprietor and director, Soc. Choubrah pour le Cinéma et de la Soc. Egyptienne des Films","19, Sh. Gabalaya, Imm. Lebon, Zamalek, Cairo","G.S.C.",null,null],["Nasr, Max","Industrialist","12, Sh. Ibn Zanki, Zamalek, Cairo","None listed",null,null],["Nasr, Dr. Mohamed Ahmed","Neuropsychiatrist; Director, Chemical Industries Development","10, Sh. Tolombat, Garden-City, Cairo","G.S.C., A.C.E., R.C. of Cairo, Zamalek S.C.",null,null],["Nasr, Dr. Taghi","Chief Officer of Technical Assistance, U.N.; former Iranian Minister of Finance","c/o U.N. Technical Assistance Board, 7 Sh. Lazoghli, Garden City, CairoG.S.C.",null,null,null],["Nasri, Khairallah","Section head, Land Bank of Egypt","25, Sh. Tanis, Camp-de-César, Ramleh, Alexandria","None listed",null,null],["Nassibian, Hrant","Industrialist and merchant","7, Sh. Saleh Ayoub, Imm. Badrawi, Zamalek, Cairo; summer: Rue Idris","BCe.yE, .MCa.Pn.dara, Ramleh",null,null],["Nassif, Elie","Lawyer","16, Sh. Maraashly, Zamalek, Cairo","None listed",null,null],["Nassif, Fahmy Guirgawy","Counsellor at the Court","10, Sh. el-Diwan, Garden-City, Cairo","None listed",null,null],["Nassif Said, Prof.","Professor, Faculty of Engineering","33, Sh. Sinan, Zeitoun, Cairo","None listed",null,null],["Nassif, Zaki","Lawyer; former counsellor","159, Avenue du 26 Juillet, Zamalek, Cairo","None listed",null,null],["Nassim, Labib Hanna","Industrialist; mines explorer","51a, Sh. el-Khalifa el-Maamoon, Manchiet el-Bakri, Cairo","None listed",null,null],["Naus, Mme Vve Henri","Rentier","36, Sh. Yehia Pacha Ibrahim, Zamalek, Cairo","None listed",null,null],["Nazeef, Dr. Mohamed","Former Under Secretary for Public Health","51, Sh. Mohamed Mazhar, Zamalek, Cairo","N.S.C., A.C.E.",null,null],["Nazeef, Moustafa","Rector, Ain Shams University; Professor of Physics","24, Sh. Mourad Bey, Giza","None listed",null,null],["Neeb, Dick Gerhard","Consul of the Netherlands; director, F. Van Der Zee & Co.","292, Av. Horreya, Sidi-Gaber, Ramleh, Alexandria","None listed",null,null],["Nehru, Ratan Kumar","Ambassador of India to the United Arab Republic","Embassy of India, 29 Sh. Hassan Sabri, Zamalek, Cairo","None listed",null,null],["Nemtchenko, Col. Leonid","Military Attaché, Embassy of the U.S.S.R.","8, Sh. Saleh Ayoub, Zamalek, Cairo","None listed",null,null],["Nessim, Azer","Expert accountant","56, Sh. Abdelkhalek Saroit, Cairo; and 30 Rue Tewfiki, Benha","Sporting Club, Benha",null,null],["Nessimian, Mgr. Jacques","Armenian Catholic Archbishop of Egypt","36, Sh. Sabry Aboualam, Cairo","None listed",null,null],["Neumann, Dr. Franz","First Secretary (Economic), German Embassy","1, Sh. Hindawi, Dokki, Cairo","None listed",null,null]],"fields":[{"name":"Name","type":"string","format":"","analyzerType":"STRING"},{"name":"Profession / position (as printed, translated)","type":"string","format":"","analyzerType":"STRING"},{"name":"Residential address (as printed)","type":"string","format":"","analyzerType":"STRING"},{"name":"Club memberships","type":"string","format":"","analyzerType":"STRING"},{"name":"Latitude","type":"real","format":"","analyzerType":"FLOAT"},{"name":"Longitude","type":"real","format":"","analyzerType":"FLOAT"}],"type":"","metadata":{"id":"wx2efg","format":"row","label":"DHS Assignment 3 - Sheet1.csv","size":74962},"disableDataOperation":false}}];
+            const config = {"version":"v1","config":{"visState":{"filters":[],"layers":[{"id":"h1xv3lf","type":"point","config":{"dataId":"wx2efg","columnMode":"points","label":"DHS Assignment 3 - Sheet1","color":[218,112,191],"highlightColor":[252,242,26,255],"columns":{"lat":"Latitude","lng":"Longitude"},"isVisible":true,"visConfig":{"pulseTrigger":"continuous","pulseTimeField":"","pulseDurationMs":1000,"glowEnabled":false,"glowExtent":2,"glowStrength":0.5,"pulseEnabled":false,"pulseMode":"pulse","pulseSpeed":1,"pulseExpansion":2,"radius":10,"fixedRadius":false,"opacity":0.8,"outline":false,"thickness":2,"strokeColor":null,"colorRange":{"name":"Global Warming","type":"sequential","category":"Uber","colors":["#4C0035","#880030","#B72F15","#D6610A","#EF9100","#FFC300"]},"strokeColorRange":{"name":"Global Warming","type":"sequential","category":"Uber","colors":["#4C0035","#880030","#B72F15","#D6610A","#EF9100","#FFC300"]},"radiusRange":[0,50],"filled":true,"billboard":false,"allowHover":true,"showNeighborOnHover":false,"showHighlightColor":true},"hidden":false,"textLabel":[{"field":null,"color":[255,255,255],"size":18,"weight":400,"offset":[0,0],"anchor":"start","alignment":"center","outlineWidth":0,"outlineColor":[255,0,0,255],"background":false,"backgroundColor":[0,0,200,255],"collisionEnabled":false}]},"visualChannels":{"colorField":null,"colorScale":"quantile","strokeColorField":null,"strokeColorScale":"quantile","sizeField":null,"sizeScale":"linear"}}],"effects":[],"annotations":[],"interactionConfig":{"tooltip":{"fieldsToShow":{"wx2efg":[{"name":"Name","format":null},{"name":"Profession / position (as printed, translated)","format":null},{"name":"Residential address (as printed)","format":null},{"name":"Club memberships","format":null},{"name":"Latitude","format":null}]},"timezone":null,"compareMode":false,"compareType":"absolute","enabled":true},"legend":{"hideInvisibleLayers":false,"enabled":false},"brush":{"size":2.5,"enabled":false},"geocoder":{"limitSearch":false,"color":[255,0,0],"enabled":false},"coordinate":{"enabled":false},"annotation":{"enabled":false},"zoomOpacity":{"controllers":[],"enabled":false}},"layerBlending":"normal","overlayBlending":"normal","splitMaps":[],"animationConfig":{"currentTime":null,"speed":1,"timeFormat":null,"timezone":null},"editor":{"features":[],"visible":true},"layerOrder":["h1xv3lf"],"groupBys":[],"joins":[]},"mapState":{"bearing":0,"dragRotate":false,"latitude":29.875844233919647,"longitude":31.035572048189806,"pitch":0,"zoom":7.855702529475621,"isSplit":false,"isViewportSynced":true,"isZoomLocked":false,"splitMapViewports":[],"maxPitch":60,"mapSplitMode":"SINGLE_MAP","swipeComparePercentage":50,"mapViewMode":"MODE_2D","globe":{"enabled":false,"config":{"atmosphere":true,"hugeHalo":true,"hugeHaloRadius":3.5,"hugeHaloOpacity":0.2,"azimuth":false,"azimuthAngle":45,"terminator":true,"terminatorOpacity":0.35,"basemap":true,"labels":false,"labelsColor":[114.75,114.75,114.75],"adminLines":true,"adminLinesColor":[40,63,93],"water":true,"waterColor":[17,35,48],"surface":true,"surfaceColor":[9,16,29],"backgroundColor":[4,9,17],"stars":true}}},"mapStyle":{"styleType":"dark-matter","topLayerGroups":{},"visibleLayerGroups":{"label":true,"road":true,"border":false,"building":true,"water":true,"land":true,"3d building":false},"threeDBuildingColor":[15.035172933000911,15.035172933000911,15.035172933000911],"backgroundColor":[0,0,0],"mapStyles":{}},"uiState":{"mapControls":{"mapLegend":{"active":false},"chart":{"active":false},"cameraBookmarks":{"show":false,"settings":{"position":{"x":60,"y":20,"anchorX":"right","anchorY":"top"},"contentHeight":-1}},"mapInfo":{"active":true,"show":true}},"locale":"en","theme":"dark"}}};
+            const info = null;
+
+            const loadedData = keplerGl.KeplerGlSchema.load(
+              datasets,
+              config
+            );
+
+            // The 500 ms delay is a historical workaround for a race where
+            // keplerGl re-initialises and overwrites config applied synchronously.
+            // The pre-seeded styleType above removes the basemap flash on first
+            // render; this dispatch still applies the full saved config (layers,
+            // viewport, layer groups, etc.) once the component has settled.
+            window.setTimeout(() => {
+              store.dispatch(
+                keplerGl.addDataToMap({
+                  datasets: loadedData.datasets,
+                  config: loadedData.config,
+                  info,
+                  options: {
+                    centerMap: false,
+                  },
+                })
+              );
+            }, 500);
+          }(KeplerGl, store))
+        </script>
+      </body>
+    </html>
+  
