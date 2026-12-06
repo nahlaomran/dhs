@@ -28,7 +28,7 @@ Done By: Nahla and Nora
   alt="Sourse image"
   style="width:100%; height:auto%; display:0;">
 </div>
-**An example of the biographical and professional information recorded in Who’s Who in Egypt and the Near East.**
+An example of the biographical and professional information recorded in Who’s Who in Egypt and the Near East.
 
 
 
@@ -97,7 +97,7 @@ The spreadsheet with the columns for profession, residential address, club membe
   alt="Uni of alex"
   style="width:100%; height:auto%; display:0;">
 </div>
-Caption: University of Alexandria mapped outside of Egypt.
+University of Alexandria mapped outside of Egypt.
 
 
 
@@ -112,6 +112,8 @@ Caption: University of Alexandria mapped outside of Egypt.
     loading="lazy">
   </iframe>
 </div>
+Interactive Map 
+
 
 
 <h2>Findings: The relationship between residence, profession and club membership</h2>
