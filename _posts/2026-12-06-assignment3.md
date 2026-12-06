@@ -180,7 +180,7 @@ Interactive Map
 
 
 
-[Link to Spreadsheet](https://docs.google.com/spreadsheets/d/1WE_DZpq6wZS5zxUod08bBoe_guHnAZP3BHTL8yswx2U/edit?usp=sharing) 
+[Link to Spreadsheet](Egyptanonymous.xlsx) 
 
 
 
