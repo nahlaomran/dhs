@@ -180,7 +180,8 @@ Interactive Map
 
 
 
-[Link to Spreadsheet]({{ '/assets/Egyptanonymous.xlsx' | relative_url }})
+<a href="{{ '/assets/Egyptanonymous.xlsx' | relative_url }}">Link to Spreadsheet</a>
+
 
 
 READY FOR GRADING 
