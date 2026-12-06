@@ -179,7 +179,8 @@ Interactive Map
 <p>Daly, M. W., editor. The Cambridge History of Egypt. Cambridge: Cambridge University Press, 1998. Print. The Cambridge History of Egypt.<p>
 
 
- <https://docs.google.com/spreadsheets/d/1WE_DZpq6wZS5zxUod08bBoe_guHnAZP3BHTL8yswx2U/edit?usp=sharing> "Link to Spreadsheet" 
+
+[Link to Spreadsheet](https://docs.google.com/spreadsheets/d/1WE_DZpq6wZS5zxUod08bBoe_guHnAZP3BHTL8yswx2U/edit?usp=sharing) 
 
 
 
